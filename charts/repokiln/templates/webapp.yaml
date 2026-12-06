@@ -1,0 +1,365 @@
+{{- if .Values.webapp.enabled }}
+{{- $app := .Values.webapp }}
+{{- $name := printf "%s-app" .Release.Name }}
+{{- $authSecret := default (printf "%s-auth" $name) $app.auth.existingSecret }}
+{{- if not (or $app.localAdmin.enabled $app.oidc.enabled) }}{{ fail "enable webapp.localAdmin or webapp.oidc" }}{{ end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-catalog
+  labels:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    repokiln-catalog: "true"
+data:
+  repositories.json: |
+    {"version":1,"repositories":[
+    {{- $seen := dict }}
+    {{- range $index, $repo := .Values.repositories }}
+    {{- $ctx := dict "root" $ "repo" $repo }}
+    {{- $id := default $repo.name $repo.id }}
+    {{- if hasKey $seen $id }}{{ fail "repository catalog IDs must be unique" }}{{ end }}
+    {{- $_ := set $seen $id true }}
+    {{- $storage := deepCopy $repo.storage }}
+    {{- if eq $storage.type "pvc" }}
+    {{- $_ := set $storage "claim" (default (include "repokiln.name" $ctx) $repo.storage.pvc.existingClaim) }}
+    {{- end }}
+    {{- $url := printf "http://%s.%s.svc.cluster.local" (include "repokiln.name" $ctx) $.Release.Namespace }}
+    {{- if $repo.ingress.enabled }}
+    {{- $scheme := "http" }}
+    {{- if or $repo.ingress.tls (eq (index (default dict $repo.ingress.annotations) "traefik.ingress.kubernetes.io/router.tls") "true") }}{{ $scheme = "https" }}{{ end }}
+    {{- $url = printf "%s://%s" $scheme $repo.ingress.host }}
+    {{- end }}
+    {{- $manual := and (ne (default "mirror" $repo.mode) "replica") $repo.trigger $repo.trigger.enabled }}
+    {{- $entry := dict "id" $id "name" $repo.name "category" (default "" $repo.category) "type" $repo.type "cronJob" (include "repokiln.name" $ctx) "url" $url "schedule" (default "" $repo.schedule) "timeZone" (default "Etc/UTC" $repo.timeZone) "suspend" (or (eq (default "mirror" $repo.mode) "replica") (eq (default "mirror" $repo.mode) "hosted") (default false $repo.suspend)) "manualTriggerEnabled" (default false $manual) "storage" $storage "retention" (default dict $repo.retention) "configHash" (include "repokiln.configHash" $ctx) "chartVersion" $.Chart.Version "workerImage" (printf "%s:%s" $.Values.image.repository $.Values.image.tag) "staleAfterHours" (default 24 $repo.staleAfterHours) }}
+    {{- $_ := set $entry "ingress" (include "repokiln.publicIngress" $repo.ingress | fromJson) }}
+    {{- $_ := set $entry "syncResources" (default dict $repo.syncResources) }}
+    {{- $_ := set $entry "webResources" (default dict $repo.webResources) }}
+    {{- $rp := default dict $repo.replication }}
+    {{- if or (and (eq $.Values.replication.role "primary") (default false $rp.export)) (eq (default "mirror" $repo.mode) "replica") }}
+    {{- $_ := set $entry "replication" (dict "export" (default false $rp.export) "source" (default "" $rp.source) "cronJob" (include "repokiln.auxName" (dict "base" (include "repokiln.name" $ctx) "suffix" "replicate")) "gateway" (printf "http://%s.%s.svc.cluster.local:8085" (include "repokiln.auxName" (dict "base" (include "repokiln.name" $ctx) "suffix" "replication")) $.Release.Namespace)) }}
+    {{- end }}
+    {{- $_ := set $entry "bootstrap" (pick (default dict $repo.bootstrap) "enabled" "revision") }}
+    {{- $_ := set $entry "mode" (default "mirror" $repo.mode) }}
+    {{- $_ := set $entry "access" (pick (default dict $repo.access) "enabled" "mode") }}
+    {{- $_ := set $entry "publishing" (pick (default dict $repo.publishing) "enabled" "maxUploadBytes") }}
+    {{- if and (eq (default "mirror" $repo.mode) "hosted") (dig "publishing" "enabled" false $repo) }}
+    {{- $_ := set $entry "intakeURL" (printf "http://%s-intake.%s.svc.cluster.local:8083" (include "repokiln.name" $ctx) $.Release.Namespace) }}
+    {{- end }}
+    {{- if $.Values.webapp.validation.enabled }}
+    {{- $_ := set $entry "validation" (dict "enabled" true "cronJob" (include "repokiln.auxName" (dict "base" (include "repokiln.name" $ctx) "suffix" "validate"))) }}
+    {{- end }}
+    {{- if $.Values.webapp.storage.enabled }}
+    {{- $_ := set $entry "measurements" (dict "enabled" true "capacitySeconds" $.Values.webapp.storage.capacitySeconds "usageSeconds" $.Values.webapp.storage.usageSeconds "capacityCron" (include "repokiln.auxName" (dict "base" (include "repokiln.name" $ctx) "suffix" "capacity")) "usageCron" (include "repokiln.auxName" (dict "base" (include "repokiln.name" $ctx) "suffix" "usage"))) }}
+    {{- end }}
+    {{- if $.Values.webapp.logSpool.enabled }}
+    {{- $_ := set $entry "logSpool" (dict "enabled" true "readerURL" (printf "http://%s-spool.%s.svc.cluster.local:8084" (include "repokiln.name" $ctx) $.Release.Namespace) "cleanupCron" (include "repokiln.auxName" (dict "base" (include "repokiln.name" $ctx) "suffix" "spool-gc"))) }}
+    {{- end }}
+    {{- if $repo.apt }}{{ $_ := set $entry "apt" (pick $repo.apt "host" "root" "suites" "components" "architectures" "source") }}{{ end }}
+    {{- if $repo.pacman }}{{ $_ := set $entry "pacman" (pick $repo.pacman "baseurl" "repositories" "architectures" "includeFiles" "requireDatabaseSignature") }}{{ end }}
+    {{- if $repo.apk }}{{ $_ := set $entry "apk" (pick $repo.apk "baseurl" "branches" "repositories" "architectures" "indexFormat") }}{{ end }}
+    {{- if $repo.rpm }}{{ $_ := set $entry "rpm" (pick $repo.rpm "releasever") }}{{ end }}
+    {{ if $index }},{{ end }}{{ $entry | toJson }}
+    {{- end }}
+    ]}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-settings
+  labels:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    repokiln-settings: "true"
+data:
+  deployment.json: |
+    {{ include "repokiln.deploymentSettings" . }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}-controller
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-controller
+rules:
+  - apiGroups: [""]
+    resources: [configmaps, pods, pods/log, events]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [create, delete]
+  - apiGroups: [batch]
+    resources: [cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-controller
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name }}-controller
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}-migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: migrate
+          image: {{ $app.image | quote }}
+          command: [alembic, -c, /app/alembic.ini, upgrade, head]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: {{ required "webapp.database.existingSecret is required" (default $app.database.existingSecret $app.databaseMigrationSecret) }}, key: DATABASE_URL}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: {{ toYaml $app.resources | nindent 12 }}
+{{- range $role := list "api" "controller" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-{{ $role }}
+spec:
+  replicas: 1
+  {{- if eq $role "controller" }}
+  strategy: {type: Recreate}
+  {{- end }}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-role: {{ $role }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-role: {{ $role }}}
+      annotations:
+        checksum/settings: {{ dict "app" $app "replication" $.Values.replication | toJson | sha256sum }}
+        {{- if eq $role "api" }}
+        checksum/deployment-settings: {{ include "repokiln.deploymentSettings" $ | sha256sum }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: {{ eq $role "controller" }}
+      {{- if eq $role "controller" }}
+      serviceAccountName: {{ $name }}-controller
+      {{- end }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: {{ $role }}
+          image: {{ $app.image | quote }}
+          args: [{{ $role }}]
+          {{- if eq $role "controller" }}
+          livenessProbe:
+            exec:
+              command: [python, -c, "import pathlib,time; assert time.time()-float(pathlib.Path('/tmp/controller-health').read_text())<120"]
+            initialDelaySeconds: 60
+            periodSeconds: 30
+          {{- end }}
+          env:
+            - {name: REPLICATION_CONCURRENCY, value: {{ $.Values.replication.maxConcurrent | quote }}}
+            - {name: REPLICATION_ROLE, value: {{ $.Values.replication.role | quote }}}
+            {{- if eq $.Values.replication.role "replica" }}
+            {{- if eq $role "controller" }}
+            - {name: PUBLIC_URL, value: {{ $app.publicURL | quote }}}
+            {{- end }}
+            - {name: REPLICATION_PRIMARY_URL, value: {{ required "replication.primaryURL required" $.Values.replication.primaryURL | quote }}}
+            - {name: REPLICATION_PEER_ID, value: {{ required "replication.peerID required" $.Values.replication.peerID | quote }}}
+            {{- if eq $role "controller" }}
+            - name: REPLICATION_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ required "replication.existingSecret required" $.Values.replication.existingSecret }}, key: token}}
+            {{- end }}
+            {{- if $.Values.replication.caSecret }}
+            - {name: REPLICATION_CA, value: /replication-ca/ca.crt}
+            {{- end }}
+            {{- end }}
+            {{- if eq $role "controller" }}
+            - {name: PUBLIC_HEALTH_CHECKS, value: "true"}
+            - {name: STALLED_MINUTES, value: {{ $app.notifications.stalledMinutes | quote }}}
+            - {name: LOW_SPACE_PERCENT, value: {{ $app.notifications.lowSpacePercent | quote }}}
+            {{- if $app.notifications.existingSecret }}
+            - name: NOTIFICATION_URL
+              valueFrom: {secretKeyRef: {name: {{ $app.notifications.existingSecret }}, key: url}}
+            - name: NOTIFICATION_TOKEN
+              valueFrom: {secretKeyRef: {name: {{ $app.notifications.existingSecret }}, key: token}}
+            {{- end }}
+            {{- end }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: {{ $app.database.existingSecret }}, key: DATABASE_URL}
+            - {name: MANAGED_NAMESPACE, value: {{ $.Release.Namespace | quote }}}
+            - {name: MANAGED_RELEASE, value: {{ $.Release.Name | quote }}}
+            - {name: CLUSTER_ID, value: {{ $app.clusterID | quote }}}
+            - {name: LOG_RETENTION_DAYS, value: {{ $app.retention.logDays | quote }}}
+            - {name: HISTORY_RETENTION_DAYS, value: {{ $app.retention.historyDays | quote }}}
+            - {name: AUDIT_RETENTION_DAYS, value: {{ $app.retention.auditDays | quote }}}
+            {{- if eq $role "api" }}
+            - {name: DEPLOYMENT_SETTINGS_PATH, value: /deployment-settings/deployment.json}
+            - {name: PUBLIC_URL, value: {{ required "webapp.publicURL is required" $app.publicURL | quote }}}
+            - {name: OIDC_ENABLED, value: {{ $app.oidc.enabled | quote }}}
+            - {name: LOCAL_ADMIN_ENABLED, value: {{ $app.localAdmin.enabled | quote }}}
+            - {name: TRUSTED_PROXY_CIDRS, value: {{ default list $app.auth.trustedProxyCIDRs | toJson | quote }}}
+            {{- if $app.localAdmin.enabled }}
+            - {name: LOCAL_ADMIN_ALLOW_INSECURE_BOOTSTRAP_PASSWORD, value: {{ $app.localAdmin.allowInsecureBootstrapPassword | quote }}}
+            - {name: LOCAL_ADMIN_USERNAME, value: {{ $app.localAdmin.username | quote }}}
+            - name: LOCAL_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $authSecret }}, key: LOCAL_ADMIN_PASSWORD}
+            {{- end }}
+            {{- if $app.oidc.enabled }}
+            - {name: OIDC_ISSUER, value: {{ required "webapp.oidc.issuer is required" $app.oidc.issuer | quote }}}
+            - {name: OIDC_CLIENT_ID, value: {{ required "webapp.oidc.clientID is required" $app.oidc.clientID | quote }}}
+            - {name: OIDC_AUDIENCE, value: {{ $app.oidc.audience | quote }}}
+            - {name: ROLE_BINDINGS, value: {{ $app.roleBindings | toJson | quote }}}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ required "webapp.oidc.existingSecret is required" $app.oidc.existingSecret }}, key: OIDC_CLIENT_SECRET}
+            {{- end }}
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef: {name: {{ $authSecret }}, key: SESSION_SECRET}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: {{ toYaml $app.resources | nindent 12 }}
+          {{- if eq $role "api" }}
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /readyz, port: http}, initialDelaySeconds: 3}
+          livenessProbe: {httpGet: {path: /healthz, port: http}, initialDelaySeconds: 10}
+          {{- end }}
+          volumeMounts:
+            {{- if $.Values.replication.caSecret }}
+            - {name: replication-ca, mountPath: /replication-ca, readOnly: true}
+            {{- end }}
+            {{- if and (eq $role "api") (eq $.Values.replication.role "primary") }}
+            - {name: replication-callers, mountPath: /replication-callers, readOnly: true}
+            {{- end }}
+            {{- if and (eq $role "controller") $app.logSpool.enabled }}
+            - {name: spool-callers, mountPath: /spool-callers, readOnly: true}
+            {{- end }}
+            {{- if eq $role "api" }}
+            - {name: intake-callers, mountPath: /intake-callers, readOnly: true}
+            - {name: deployment-settings, mountPath: /deployment-settings, readOnly: true}
+            {{- end }}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        {{- if $.Values.replication.caSecret }}
+        - name: replication-ca
+          secret: {secretName: {{ $.Values.replication.caSecret }}}
+        {{- end }}
+        {{- if and (eq $role "api") (eq $.Values.replication.role "primary") }}
+        - name: replication-callers
+          projected:
+            sources:
+              - downwardAPI:
+                  items: [{path: .identity, fieldRef: {fieldPath: metadata.name}}]
+              {{- range $.Values.repositories }}
+              {{- if dig "replication" "export" false . }}
+              - secret:
+                  name: {{ required "replication.existingSecret required on exported repository" .replication.existingSecret }}
+                  items: [{key: token, path: {{ printf "%s/token" (default .name .id) | quote }}}]
+              {{- end }}
+              {{- end }}
+        {{- end }}
+        {{- if and (eq $role "controller") $app.logSpool.enabled }}
+        - name: spool-callers
+          projected:
+            sources:
+              {{- range $.Values.repositories }}
+              - secret:
+                  name: {{ required "logSpool.existingSecret is required per repository" (dig "logSpool" "existingSecret" "" .) }}
+                  items: [{key: token, path: {{ printf "%s/token" (default .name .id) | quote }}}]
+              {{- end }}
+        {{- end }}
+        {{- if eq $role "api" }}
+        - name: deployment-settings
+          configMap:
+            name: {{ $name }}-settings
+        - name: intake-callers
+          projected:
+            sources:
+              - downwardAPI:
+                  items: [{path: .identity, fieldRef: {fieldPath: metadata.name}}]
+              {{- range $.Values.repositories }}
+              {{- if and (eq (default "mirror" .mode) "hosted") (dig "publishing" "enabled" false .) }}
+              - secret:
+                  name: {{ .publishing.intakeSecret }}
+                  items: [{key: token, path: {{ printf "%s/token" (default .name .id) | quote }}}]
+              {{- end }}
+              {{- end }}
+        {{- end }}
+        - name: tmp
+          emptyDir: {}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}, repokiln-role: api}
+  ports: [{name: http, port: 80, targetPort: http}]
+{{- if $app.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  {{- with $app.ingress.annotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with $app.ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with $app.ingress.tls }}
+  tls: {{ toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ required "webapp.ingress.host is required" $app.ingress.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port: {name: http}
+{{- end }}
+{{- end }}

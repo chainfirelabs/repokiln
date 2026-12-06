@@ -1,0 +1,28 @@
+__pycache__/
+*.py[cod]
+*.tgz
+
+# Local configuration and credentials; examples remain versioned.
+.env
+.env.*
+!.env.example
+mirrors.yaml
+values.local.yaml
+*.local.yaml
+kubeconfig
+.kube/
+.secrets/
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Management application build/development artifacts.
+node_modules/
+dist/
+.venv/
+.pytest_cache/
+.coverage
+playwright-report/
+test-results/

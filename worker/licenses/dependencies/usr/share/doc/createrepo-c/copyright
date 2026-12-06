@@ -1,0 +1,73 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: createrepo_c
+Upstream-Contact: Tomas Mlcoch <xtojaj@gmail.com>,
+ https://github.com/orgs/rpm-software-management/people
+Source: https://github.com/rpm-software-management/createrepo_c
+License: GPL-2+
+
+Files: *
+Copyright:
+ (C) 2012 - 2015  Tomas Mlcoch
+License: GPL-2+
+
+Files: src/cleanup.h
+Copyright:
+ (C) 2012 Colin Walters <walters@verbum.org>
+ (C) 2014 Richard Hughes <richard@hughsie.com>
+ (C) 2012  Tomas Mlcoch
+License: GPL-2+
+
+Files: src/koji.c
+       src/koji.h
+       src/mergerepo_c.h
+       tests/test_koji.c
+       tests/test_modifyrepo_shared.c
+Copyright:
+ (C) 2018 Red Hat, Inc.
+License: LGPL-2.1+
+
+Files: src/package_internal.h
+       src/xml_parser_main_metadata_together.c
+       tests/test_xml_parser_main_metadata_together.c
+Copyright:
+ (C) 2021 Red Hat, Inc.
+License: LGPL-2.1+
+
+Files: src/sqlite.c
+Copyright:
+ (C) 2012      Tomas Mlcoch
+ (C) 2008-2011 James Antill
+ (C) 2006-2007 James Bowes
+ (C) 2006-2007 Paul Nasrat
+ (C) 2006      Tambet Ingo
+ (C) 2006-2010 Seth Vidal
+License: GPL-2+
+
+Files: debian/*
+Copyright:
+ (c) 2018-2025 Peter Pentchev
+License: GPL-2+
+
+License: GPL-2+
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or
+ (at your option) any later version.
+ .
+ On Debian systems, the complete text of the GNU General Public License
+ can be found in "/usr/share/common-licenses/GPL-2".
+
+License: LGPL-2.1+
+ This library is free software; you can redistribute it and/or
+ modify it under the terms of the GNU Lesser General Public
+ License as published by the Free Software Foundation; either
+ version 2.1 of the License, or (at your option) any later version.
+ .
+ This library is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ Lesser General Public License for more details.
+ .
+ On Debian systems, the full text of the GNU Lesser General Public
+ License version 2.1 can be found in the file
+ `/usr/share/common-licenses/LGPL-2.1'.

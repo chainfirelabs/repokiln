@@ -1,0 +1,116 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: dnf-plugins-core
+Upstream-Contact: https://github.com/rpm-software-management/dnf/issues
+Source: https://github.com/rpm-software-management/dnf-plugins-core
+
+Files: *
+Copyright: 2013-2021 Red Hat, Inc.
+License: GPL-2+
+
+Files: debian/*
+Copyright: 2021-2022 Aron Xu <aron@debian.org>
+License: GPL-2+
+
+Files: doc/leaves.rst
+       plugins/leaves.py
+Copyright: 2015 Emil Renner Berthing
+License: GPL-2+
+
+Files: doc/local.rst
+       doc/repoclosure.rst
+       doc/repograph.rst
+       doc/repomanage.rst
+       plugins/local.py
+       plugins/repoclosure.py
+       plugins/repograph.py
+       plugins/repomanage.py
+       tests/test_repoclosure.py
+       tests/test_repograph.py
+       tests/test_repomanage.py
+       tests/resources/repoclosure/*
+       tests/resources/repograph/*
+       tests/resources/repomanage/*
+Copyright: 2015 Igor Gnatenko
+License: GPL-2+
+
+Files: doc/show-leaves.rst
+       plugins/show_leaves.py
+Copyright: 2009-2015 Ville Skyttä
+License: GPL-2+
+
+Files: plugins/builddep.py
+Copyright: 2013-2015 Red Hat, Inc.
+           2015 Igor Gnatenko
+License: GPL-2+
+
+Files: plugins/debuginfo-install.py
+Copyright: 2014 Igor Gnatenko
+           2014-2019 Red Hat, Inc.
+License: GPL-2+
+
+Files: plugins/generate_completion_cache.py
+Copyright: 2013 Elad Alfassa
+           2014-2015 Igor Gnatenko
+           2015 Red Hat, Inc.
+License: GPL-2+
+
+Files: plugins/post-transaction-actions.py
+Copyright: 2019 Red Hat, Inc.
+License: LGPL-2.1+
+
+Files: tests/mock.py
+Copyright: 2007-2013, Michael Foord & the mock team
+License: BSD-2-clause
+
+License: GPL-2+
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ You should have received a copy of the GNU General Public License along
+ with this program; if not, see <https://www.gnu.org/licenses/>.
+ .
+ On Debian systems, the complete text of the GNU General Public
+ License v2 can be found in `/usr/share/common-licenses/GPL-2'.
+
+License: LGPL-2.1+
+ This file may be used under the terms of the GNU Lesser
+ General Public License version 2.1 as published by the Free Software
+ Foundation and appearing in the file LICENSE.LGPL included in the
+ packaging of this file.  Please review the following information to
+ ensure the GNU Lesser General Public License version 2.1 requirements
+ will be met: http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html.
+ .
+ On Debian systems, the complete text of the LGPL-2.1 license can be
+ found in `/usr/share/common-licenses/LGPL-2.1`.
+
+License: BSD-2-clause
+ All rights reserved.
+ .
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are
+ met:
+ .
+ 1. Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+ 2. Redistributions in binary form must reproduce the above copyright
+    notice, this list of conditions and the following disclaimer in the
+    documentation and/or other materials provided with the distribution.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+ IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED
+ TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+ PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.

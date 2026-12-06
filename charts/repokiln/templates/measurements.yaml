@@ -1,0 +1,63 @@
+{{- if and .Values.webapp.enabled .Values.webapp.storage.enabled }}
+{{- range .Values.repositories }}
+{{- $repo := . }}
+{{- $ctx := dict "root" $ "repo" . "readOnly" true }}
+{{- $name := include "repokiln.name" $ctx }}
+{{- range $mode := list "capacity" "usage" }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "repokiln.auxName" (dict "base" $name "suffix" $mode) }}
+spec:
+  schedule: "0 0 1 1 *"
+  suspend: true # Controller dispatches due and post-run measurements with target-wide coordination.
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    metadata:
+      labels:
+        repokiln-admission-template: {{ include "repokiln.auxName" (dict "base" $name "suffix" $mode) }}
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+        repokiln-repository: {{ $repo.name }}
+        repokiln-repository-id: {{ default $repo.name $repo.id }}
+        repokiln-kind: measurement
+    spec:
+      ttlSecondsAfterFinished: {{ $.Values.jobs.measurementTTLSeconds }}
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with $.Values.imagePullSecrets }}
+          imagePullSecrets: {{ toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: measure
+              image: {{ $.Values.webapp.image | quote }}
+              args: [measure, --mode, {{ $mode }}]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources: {{ toYaml $.Values.webapp.storage.resources | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: /mirror
+                  readOnly: true
+                  {{- with $repo.storage.subPath }}
+                  subPath: {{ . | quote }}
+                  {{- end }}
+          volumes:
+            - name: data
+              {{- include "repokiln.volume" $ctx | nindent 14 }}
+{{- end }}
+{{- end }}
+{{- end }}

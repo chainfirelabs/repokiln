@@ -1,0 +1,80 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: librepo
+Upstream-Contact: https://github.com/rpm-software-management/librepo/issues
+Source: https://github.com/rpm-software-management/librepo
+
+Files: *
+Copyright: 2012-2015, Tomas Mlcoch
+License: LGPL-2.1
+
+Files: debian/*
+Copyright: 2018, 2019, Mihai Moldovan <ionic@ionic.de>
+License: GPL-2+
+
+Files: librepo/*
+Copyright: 2012-2015, Tomas Mlcoch
+License: LGPL-2.1+
+
+Files: librepo/cleanup.h
+Copyright: 2014, Tomas Mlcoch
+  2014, Richard Hughes <richard@hughsie.com>
+  2012, Colin Walters <walters@verbum.org>.
+License: LGPL-2.1+
+
+Files: librepo/downloader_internal.h
+  librepo/metadata_downloader.c
+  librepo/metadata_downloader.h
+  librepo/python/metadatadownloader-py.c
+  librepo/python/metadatadownloader-py.h
+  librepo/python/metadatatarget-py.c
+  librepo/python/metadatatarget-py.h
+Copyright: 2016, Martin Hatina
+License: LGPL-2.1+
+
+Files: librepo/repoconf.c
+Copyright: 2014, Tomas Mlcoch
+  2014, Richard Hughes
+License: LGPL-2.1+
+
+License: GPL-2+
+ This program is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ You should have received a copy of the GNU General Public License along
+ with this program; if not, see <https://www.gnu.org/licenses/>.
+ .
+ On Debian systems, the complete text of the GNU General Public
+ License v2 can be found in `/usr/share/common-licenses/GPL-2'.
+
+License: LGPL-2.1
+ This package is free software; you can redistribute it and/or
+ modify it under the terms of the GNU Lesser General Public
+ License version 2.1 as published by the Free Software Foundation.
+ .
+ This package is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ Lesser General Public License for more details.
+ .
+ You should have received a copy of the GNU Lesser General Public License
+ along with this program. If not, see <https://www.gnu.org/licenses/>.
+ .
+ On Debian systems, the complete text of the GNU Lesser General
+ Public License can be found in "/usr/share/common-licenses/LGPL-2.1".
+
+License: LGPL-2.1+
+ The GNU Lesser General Public License, Version 2.1, February 1999
+ .
+ This program is free software; you can redistribute it and/or modify it
+ under the terms of the GNU Lesser General Public License as published by the
+ Free Software Foundation; version 2.1 of the License, or (at
+ your option) any later version.
+ On Debian systems, the complete text of version 2.1 of the GNU Lesser
+ General Public License can be found in '/usr/share/common-licenses/LGPL-2.1'.

@@ -1,0 +1,1411 @@
+{
+  "type": "object",
+  "properties": {
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pullPolicy": {
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        }
+      },
+      "required": [
+        "repository",
+        "tag",
+        "pullPolicy"
+      ],
+      "additionalProperties": false
+    },
+    "webImage": {
+      "type": "string",
+      "minLength": 1
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "repositories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 40,
+            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+          },
+          "type": {
+            "enum": [
+              "apt",
+              "rpm",
+              "apk",
+              "pacman"
+            ]
+          },
+          "schedule": {
+            "type": "string",
+            "minLength": 1
+          },
+          "timeZone": {
+            "type": "string",
+            "minLength": 1
+          },
+          "suspend": {
+            "type": "boolean"
+          },
+          "apt": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string",
+                "minLength": 1
+              },
+              "root": {
+                "type": "string",
+                "minLength": 1
+              },
+              "suites": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "components": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "architectures": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "source": {
+                "type": "boolean"
+              },
+              "signingKeys": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "suites",
+              "components",
+              "architectures"
+            ],
+            "additionalProperties": false
+          },
+          "rpm": {
+            "type": "object",
+            "properties": {
+              "baseurl": {
+                "type": "string",
+                "pattern": "^https://[^\\r\\n]+$"
+              },
+              "releasever": {
+                "type": "string",
+                "minLength": 1
+              },
+              "signingKeys": {
+                "type": "string",
+                "minLength": 1
+              },
+              "metadataGpgcheck": {
+                "type": "boolean"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "storage": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "nfs",
+                  "pvc"
+                ]
+              },
+              "nfs": {
+                "type": "object",
+                "properties": {
+                  "server": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^/"
+                  }
+                },
+                "required": [
+                  "server",
+                  "path"
+                ],
+                "additionalProperties": false
+              },
+              "pvc": {
+                "type": "object",
+                "properties": {
+                  "existingClaim": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "size": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "storageClassName": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false,
+                "anyOf": [
+                  {
+                    "required": [
+                      "existingClaim"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "size"
+                    ]
+                  }
+                ]
+              },
+              "subPath": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*$",
+                "description": "Optional single directory inside the shared volume; created by a non-root init container."
+              },
+              "capacityGroup": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "additionalProperties": false,
+            "oneOf": [
+              {
+                "properties": {
+                  "type": {
+                    "const": "nfs"
+                  }
+                },
+                "required": [
+                  "nfs"
+                ],
+                "not": {
+                  "required": [
+                    "pvc"
+                  ]
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "pvc"
+                  }
+                },
+                "required": [
+                  "pvc"
+                ],
+                "not": {
+                  "required": [
+                    "nfs"
+                  ]
+                }
+              }
+            ]
+          },
+          "ingress": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "host": {
+                "type": "string",
+                "minLength": 1
+              },
+              "className": {
+                "type": "string"
+              },
+              "annotations": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "tls": {
+                "type": "array",
+                "items": {
+                  "type": "object"
+                }
+              }
+            },
+            "required": [
+              "enabled"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "enabled": {
+                      "const": true
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "host"
+                  ]
+                }
+              }
+            ]
+          },
+          "syncResources": {
+            "type": "object"
+          },
+          "webResources": {
+            "type": "object"
+          },
+          "trigger": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "enabled"
+            ],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "existingSecret": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tokenKey": {
+                "type": "string",
+                "minLength": 1
+              },
+              "jobTTLSeconds": {
+                "type": "integer",
+                "minimum": 60
+              },
+              "ingress": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "host": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "className": {
+                    "type": "string"
+                  },
+                  "annotations": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "tls": {
+                    "type": "array",
+                    "items": {
+                      "type": "object"
+                    }
+                  },
+                  "externalTLS": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "enabled"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "enabled": {
+                          "const": true
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": [
+                        "host"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "retention": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "days": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+          },
+          "staleAfterHours": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "mode": {
+            "enum": [
+              "mirror",
+              "hosted",
+              "replica"
+            ]
+          },
+          "access": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "mode": {
+                "enum": [
+                  "basic",
+                  "managedTokens"
+                ]
+              },
+              "existingSecret": {
+                "type": "string",
+                "minLength": 1
+              },
+              "authorizationSecret": {
+                "type": "string",
+                "minLength": 1
+              },
+              "realm": {
+                "type": "string",
+                "maxLength": 100,
+                "pattern": "^[^\\r\\n]+$"
+              },
+              "externalTLS": {
+                "type": "boolean"
+              }
+            }
+          },
+          "publishing": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "signingSecret": {
+                "type": "string",
+                "minLength": 1
+              },
+              "intakeSecret": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxUploadBytes": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 2147483648
+              },
+              "signingFingerprint": {
+                "type": "string",
+                "pattern": "^[A-Fa-f0-9]{40,64}$"
+              }
+            }
+          },
+          "logSpool": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "existingSecret": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "bootstrap": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "revision": {
+                "type": "string"
+              },
+              "credentials": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 100,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "name",
+                    "purpose",
+                    "existingSecret",
+                    "expiresAt"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 100
+                    },
+                    "purpose": {
+                      "enum": [
+                        "download",
+                        "publish"
+                      ]
+                    },
+                    "existingSecret": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "secretKey": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9._-]+$"
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$"
+                    }
+                  }
+                }
+              }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "enabled": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "enabled"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "credentials"
+                  ]
+                }
+              }
+            ]
+          },
+          "replication": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "export": {
+                "type": "boolean"
+              },
+              "existingSecret": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "apk": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "branches",
+              "repositories",
+              "architectures"
+            ],
+            "properties": {
+              "baseurl": {
+                "type": "string",
+                "pattern": "^https://"
+              },
+              "branches": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^(v[0-9]+\\.[0-9]+|edge)$"
+                }
+              },
+              "repositories": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]*$"
+                }
+              },
+              "architectures": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9_]+$"
+                }
+              },
+              "indexFormat": {
+                "enum": [
+                  "v2",
+                  "v3"
+                ]
+              },
+              "signingKeys": {
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9_+@-][A-Za-z0-9_.+@-]*\\.pub$"
+                },
+                "additionalProperties": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          },
+          "category": {
+            "type": "string",
+            "maxLength": 80,
+            "pattern": "^$|^\\S(?:[^\\r\\n]*\\S)?$"
+          },
+          "pacman": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "repositories",
+              "architectures"
+            ],
+            "properties": {
+              "baseurl": {
+                "type": "string",
+                "pattern": "^https://"
+              },
+              "repositories": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+                }
+              },
+              "architectures": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+                }
+              },
+              "includeFiles": {
+                "type": "boolean"
+              },
+              "requireDatabaseSignature": {
+                "type": "boolean"
+              },
+              "signingKeys": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "storage",
+          "ingress"
+        ],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "properties": {
+              "type": {
+                "const": "apt"
+              }
+            },
+            "required": [
+              "apt"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "rpm"
+                  ]
+                },
+                {
+                  "required": [
+                    "apk"
+                  ]
+                },
+                {
+                  "required": [
+                    "pacman"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "const": "rpm"
+              }
+            },
+            "required": [
+              "rpm"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "apt"
+                  ]
+                },
+                {
+                  "required": [
+                    "apk"
+                  ]
+                },
+                {
+                  "required": [
+                    "pacman"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "const": "apk"
+              }
+            },
+            "required": [
+              "apk"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "apt"
+                  ]
+                },
+                {
+                  "required": [
+                    "rpm"
+                  ]
+                },
+                {
+                  "required": [
+                    "pacman"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "properties": {
+              "type": {
+                "const": "pacman"
+              }
+            },
+            "required": [
+              "pacman"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "apt"
+                  ]
+                },
+                {
+                  "required": [
+                    "rpm"
+                  ]
+                },
+                {
+                  "required": [
+                    "apk"
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "mode": {
+                  "const": "hosted"
+                }
+              },
+              "required": [
+                "mode"
+              ]
+            },
+            "then": {
+              "required": [
+                "publishing"
+              ],
+              "properties": {
+                "publishing": {
+                  "required": [
+                    "enabled"
+                  ],
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "enabled": {
+                            "const": true
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": [
+                          "signingSecret",
+                          "intakeSecret"
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "apt": {
+                  "properties": {
+                    "suites": {
+                      "maxItems": 1
+                    },
+                    "components": {
+                      "maxItems": 1
+                    },
+                    "source": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            },
+            "else": {
+              "if": {
+                "properties": {
+                  "mode": {
+                    "const": "replica"
+                  }
+                },
+                "required": [
+                  "mode"
+                ]
+              },
+              "then": {
+                "required": [
+                  "replication"
+                ],
+                "properties": {
+                  "replication": {
+                    "required": [
+                      "source"
+                    ]
+                  }
+                }
+              },
+              "else": {
+                "required": [
+                  "schedule"
+                ],
+                "properties": {
+                  "apt": {
+                    "required": [
+                      "host",
+                      "root"
+                    ]
+                  },
+                  "rpm": {
+                    "required": [
+                      "baseurl",
+                      "releasever",
+                      "signingKeys"
+                    ]
+                  },
+                  "apk": {
+                    "required": [
+                      "baseurl"
+                    ]
+                  },
+                  "pacman": {
+                    "required": [
+                      "baseurl"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "apk"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "mirror",
+                    "replica"
+                  ]
+                },
+                "publishing": {
+                  "properties": {
+                    "enabled": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "pacman"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            },
+            "then": {
+              "properties": {
+                "mode": {
+                  "enum": [
+                    "mirror",
+                    "replica"
+                  ]
+                },
+                "publishing": {
+                  "properties": {
+                    "enabled": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "webapp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1
+        },
+        "publicURL": {
+          "type": "string"
+        },
+        "clusterID": {
+          "type": "string",
+          "minLength": 1
+        },
+        "database": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            }
+          }
+        },
+        "oidc": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "issuer": {
+              "type": "string"
+            },
+            "clientID": {
+              "type": "string"
+            },
+            "audience": {
+              "type": "string"
+            },
+            "existingSecret": {
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "roleBindings": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "role",
+              "repositories"
+            ],
+            "properties": {
+              "role": {
+                "enum": [
+                  "viewer",
+                  "operator",
+                  "administrator",
+                  "publisher"
+                ]
+              },
+              "repositories": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        },
+        "ingress": {
+          "type": "object"
+        },
+        "resources": {
+          "type": "object"
+        },
+        "retention": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "logDays": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "historyDays": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "auditDays": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "resources": {
+              "type": "object"
+            },
+            "capacitySeconds": {
+              "type": "integer",
+              "minimum": 60
+            },
+            "usageSeconds": {
+              "type": "integer",
+              "minimum": 300
+            }
+          }
+        },
+        "logSpool": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "maxBytes": {
+              "type": "integer",
+              "minimum": 1048576
+            }
+          }
+        },
+        "notifications": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            },
+            "stalledMinutes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "lowSpacePercent": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 99
+            }
+          }
+        },
+        "databaseMigrationSecret": {
+          "type": "string"
+        },
+        "validation": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "auth": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string"
+            },
+            "trustedProxyCIDRs": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "localAdmin": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "username": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+            },
+            "allowInsecureBootstrapPassword": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled",
+            "username"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "then": {
+            "properties": {
+              "publicURL": {
+                "pattern": "^https://[^/?#]+$"
+              },
+              "database": {
+                "properties": {
+                  "existingSecret": {
+                    "minLength": 1
+                  }
+                }
+              }
+            },
+            "anyOf": [
+              {
+                "properties": {
+                  "localAdmin": {
+                    "properties": {
+                      "enabled": {
+                        "const": true
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "localAdmin"
+                ]
+              },
+              {
+                "properties": {
+                  "oidc": {
+                    "properties": {
+                      "enabled": {
+                        "const": true
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "oidc"
+                ]
+              }
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "oidc": {
+                      "properties": {
+                        "enabled": {
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "enabled"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "oidc"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "oidc": {
+                      "properties": {
+                        "issuer": {
+                          "pattern": "^https://"
+                        },
+                        "clientID": {
+                          "minLength": 1
+                        },
+                        "existingSecret": {
+                          "minLength": 1
+                        }
+                      }
+                    },
+                    "roleBindings": {
+                      "minProperties": 1
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "proxy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "httpProxy": {
+          "type": "string",
+          "pattern": "^http://[^/@\\s?#]+/?$"
+        },
+        "httpsProxy": {
+          "type": "string",
+          "pattern": "^http://[^/@\\s?#]+/?$"
+        },
+        "noProxy": {
+          "type": "string"
+        },
+        "existingSecret": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "anyOf": [
+        {
+          "maxProperties": 0
+        },
+        {
+          "oneOf": [
+            {
+              "required": [
+                "existingSecret"
+              ],
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "httpProxy"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "httpsProxy"
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "anyOf": [
+                {
+                  "required": [
+                    "httpProxy"
+                  ]
+                },
+                {
+                  "required": [
+                    "httpsProxy"
+                  ]
+                }
+              ],
+              "not": {
+                "required": [
+                  "existingSecret"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "replication": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "enum": [
+            "standalone",
+            "primary",
+            "replica"
+          ]
+        },
+        "primaryURL": {
+          "type": "string"
+        },
+        "peerID": {
+          "type": "string"
+        },
+        "existingSecret": {
+          "type": "string"
+        },
+        "caSecret": {
+          "type": "string"
+        },
+        "maxConcurrent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        }
+      },
+      "required": [
+        "role"
+      ]
+    },
+    "jobs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "measurementTTLSeconds": {
+          "type": "integer",
+          "minimum": 60
+        },
+        "syncTTLSeconds": {
+          "type": "integer",
+          "minimum": 60
+        },
+        "maintenanceTTLSeconds": {
+          "type": "integer",
+          "minimum": 60
+        }
+      }
+    },
+    "jobAdmission": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    }
+  },
+  "required": [
+    "image",
+    "webImage",
+    "repositories"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

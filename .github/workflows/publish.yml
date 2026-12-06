@@ -1,0 +1,143 @@
+name: Publish to GHCR
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Serialize releases, including force-pushed public snapshots.
+concurrency:
+  group: ghcr-publish-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
+
+  versions:
+    needs: validate
+    if: >-
+      github.repository == 'chainfirelabs/repokiln' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      worker: ${{ steps.versions.outputs.worker }}
+      webapp: ${{ steps.versions.outputs.webapp }}
+      chart: ${{ steps.versions.outputs.chart }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - run: python -m pip install PyYAML==6.0.4
+      - id: versions
+        run: python scripts/release-versions.py --github-output "$GITHUB_OUTPUT"
+
+  images:
+    name: Publish ${{ matrix.component }} image
+    needs: versions
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: worker
+            context: worker
+            image: ghcr.io/chainfirelabs/repokiln
+          - component: webapp
+            context: webapp
+            image: ghcr.io/chainfirelabs/repokiln/webapp
+    env:
+      IMAGE: ${{ matrix.image }}
+      VERSION: ${{ matrix.component == 'worker' && needs.versions.outputs.worker || needs.versions.outputs.webapp }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - name: Build the image for native smoke tests
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          platforms: linux/amd64
+          pull: true
+          load: true
+          push: false
+          provenance: false
+          tags: ${{ matrix.image }}:${{ env.VERSION }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/chainfirelabs/repokiln
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ env.VERSION }}
+          cache-from: type=gha,scope=${{ matrix.component }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.component }}
+      - name: Native signed RPM and APT worker smoke tests
+        if: matrix.component == 'worker'
+        run: |
+          docker run --rm --network=none --read-only \
+            --tmpfs /tmp:uid=1000,gid=1000 \
+            --volume "$PWD/tests/smoke/hardening.py:/test.py:ro" \
+            --entrypoint python3 "$IMAGE:$VERSION" /test.py
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: matrix.component == 'webapp'
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: webapp/requirements.lock
+      - name: Webapp read-only image and local authentication smoke test
+        if: matrix.component == 'webapp'
+        run: |
+          python -m pip install -r webapp/requirements.lock
+          WEBAPP_IMAGE="$IMAGE:$VERSION" python webapp/scripts/smoke-local-auth.py
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the tested image
+        run: |
+          docker push "$IMAGE:$VERSION"
+          docker tag "$IMAGE:$VERSION" "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+
+  chart:
+    name: Publish Helm chart
+    needs: [versions, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      CHART_VERSION: ${{ needs.versions.outputs.chart }}
+      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: azure/setup-helm@0697c8e2d5a705b86834a17ed8d5d2a996d3a464 # v5
+        with:
+          version: v3.22.1
+      - name: Log in to GHCR
+        run: printf '%s' "$GHCR_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Publish chart after both images succeed
+        run: |
+          helm lint charts/repokiln
+          helm package charts/repokiln --destination "$RUNNER_TEMP/chart"
+          helm push "$RUNNER_TEMP/chart/repokiln-$CHART_VERSION.tgz" oci://ghcr.io/chainfirelabs/repokiln/charts
+          {
+            echo '### Published to GHCR'
+            echo "Helm: oci://ghcr.io/chainfirelabs/repokiln/charts/repokiln:$CHART_VERSION"
+          } >> "$GITHUB_STEP_SUMMARY"
