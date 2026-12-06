@@ -1,0 +1,24 @@
+webapp:
+  enabled: true
+  publicURL: https://repokiln.example.com
+  database:
+    existingSecret: repokiln-database
+  oidc:
+    enabled: true
+    issuer: https://auth.example.com/application/o/repokiln/
+    clientID: repokiln-web
+    audience: repokiln-api
+    existingSecret: repokiln-oidc
+  roleBindings:
+    repokiln-viewers: {role: viewer, repositories: ['*']}
+    repokiln-operators: {role: operator, repositories: ['*']}
+    repokiln-publishers: {role: publisher, repositories: ['*']}
+    repokiln-admins: {role: administrator, repositories: ['*']}
+  ingress:
+    enabled: true
+    className: traefik
+    host: repokiln.example.com
+    annotations:
+      traefik.ingress.kubernetes.io/router.entrypoints: internal-sec
+      traefik.ingress.kubernetes.io/router.tls: "true"
+    tls: []

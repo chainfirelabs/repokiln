@@ -1,0 +1,34 @@
+# Mirror the full selected binary repositories; core is smaller than extra.
+# Merge into your full repositories list and use an image built from this checkout.
+repositories:
+  - name: archlinux
+    category: Rolling release
+    type: pacman
+    schedule: "0 */6 * * *"
+    timeZone: Etc/UTC
+    pacman:
+      baseurl: https://geo.mirror.pkgbuild.com
+      repositories: [core] # Add extra/multilib as needed.
+      architectures: [x86_64]
+      includeFiles: true # Enables pacman -F file searches.
+      # Official Arch databases are unsigned; package signatures remain mandatory.
+      requireDatabaseSignature: false
+      # Optional armored public keys replace the bundled Arch keyring trust set.
+      # signingKeys: |
+      #   -----BEGIN PGP PUBLIC KEY BLOCK-----
+      #   ...
+      #   -----END PGP PUBLIC KEY BLOCK-----
+    retention:
+      enabled: true
+      days: 7
+    storage:
+      type: nfs
+      nfs: {server: nfs.example.com, path: /exports/repos}
+      subPath: archlinux
+    ingress:
+      enabled: true
+      className: nginx
+      host: archlinux.example.com
+      tls: [{hosts: [archlinux.example.com], secretName: archlinux-tls}]
+    trigger:
+      enabled: false

@@ -1,0 +1,34 @@
+# Headless private Debian 13 mirror. Create debian-downloads (key: htpasswd)
+# before installation. Generate bcrypt hashes with htpasswd -nB -C 12 ACCOUNT.
+webapp:
+  enabled: false
+repositories:
+  - name: debian-13
+    id: debian-13
+    type: apt
+    mode: mirror
+    schedule: '0 */6 * * *'
+    timeZone: Etc/UTC
+    apt:
+      host: deb.debian.org
+      root: debian
+      suites: [trixie]
+      components: [main]
+      architectures: [amd64]
+      source: false
+    access:
+      enabled: true # false deliberately permits credential-free downloads
+      mode: basic
+      existingSecret: debian-downloads
+    storage:
+      type: nfs
+      subPath: debian-13
+      nfs: {server: nfs.example.com, path: /exports/repokiln}
+    ingress:
+      enabled: true
+      className: traefik
+      host: debian.example.com
+      annotations:
+        traefik.ingress.kubernetes.io/router.entrypoints: internal-sec
+        traefik.ingress.kubernetes.io/router.tls: 'true'
+      tls: [] # Uses the ingress controller's default certificate

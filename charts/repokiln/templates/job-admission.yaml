@@ -1,0 +1,175 @@
+{{- if .Values.jobAdmission.enabled }}
+{{- $templates := list }}
+{{- range $file := list "repositories.yaml" "measurements.yaml" "replication.yaml" "validation.yaml" "spool.yaml" }}
+  {{- $rendered := include (print $.Template.BasePath "/" $file) $ }}
+  {{- range $document := splitList "\n---\n" $rendered }}
+    {{- $object := fromYaml $document }}
+    {{- if eq (default "" $object.kind) "CronJob" }}
+      {{- $templates = append $templates $object }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- $users := list }}
+{{- if .Values.webapp.enabled }}
+  {{- $users = append $users (printf "system:serviceaccount:%s:%s-app-controller" .Release.Namespace .Release.Name) }}
+{{- else }}
+  {{- range .Values.repositories }}
+    {{- if and .trigger .trigger.enabled }}
+      {{- $users = append $users (printf "system:serviceaccount:%s:%s-%s-trigger" $.Release.Namespace $.Release.Name .name) }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- if $users }}
+{{- if not (semverCompare ">=1.30-0" .Capabilities.KubeVersion.Version) }}{{ fail "Job admission requires Kubernetes 1.30+; explicitly disable jobAdmission.enabled on older clusters" }}{{ end }}
+{{- $policy := printf "repokiln-%s" (printf "%s/%s" .Release.Namespace .Release.Name | sha256sum | trunc 20) }}
+{{- $names := list }}
+{{- range $templates }}{{- $names = append $names .metadata.name }}{{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $policy }}-catalog
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs]
+  matchConditions:
+    - name: managed-callers
+      expression: {{ printf "request.namespace == %s && request.userInfo.username in %s" ($.Release.Namespace | toJson) ($users | toJson) | quote }}
+  validations:
+    - expression: {{ printf "has(object.metadata.labels) && 'repokiln-admission-template' in object.metadata.labels && object.metadata.labels['repokiln-admission-template'] in %s" ($names | toJson) | quote }}
+      message: Jobs must name an approved Helm-managed CronJob template
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $policy }}-catalog
+spec:
+  policyName: {{ $policy }}-catalog
+  validationActions: [Deny]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $policy }}-manifests
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps]
+  matchConditions:
+    - name: managed-callers
+      expression: {{ printf "request.namespace == %s && request.userInfo.username in %s" ($.Release.Namespace | toJson) ($users | toJson) | quote }}
+  variables:
+    - name: manifest
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+  validations:
+    - expression: >-
+        variables.manifest.metadata.name.matches('^repokiln-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-manifest$') &&
+        has(variables.manifest.immutable) && variables.manifest.immutable == true &&
+        !has(variables.manifest.binaryData) && has(variables.manifest.data) && variables.manifest.data.size() == 1 && 'manifest.json' in variables.manifest.data && bytes(variables.manifest.data['manifest.json']).size() <= 800000
+      message: Controllers may create or remove only immutable publication manifests
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $policy }}-manifests
+spec:
+  policyName: {{ $policy }}-manifests
+  validationActions: [Deny]
+{{- range $templates }}
+{{- $cron := . }}
+{{- $name := printf "%s-%s" $policy (.metadata.name | sha256sum | trunc 10) }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  failurePolicy: Fail
+  paramKind: {apiVersion: batch/v1, kind: CronJob}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs]
+  matchConditions:
+    - name: managed-callers
+      expression: {{ printf "request.namespace == %s && request.userInfo.username in %s" ($.Release.Namespace | toJson) ($users | toJson) | quote }}
+    - name: selected-template
+      expression: {{ printf "has(object.metadata.labels) && 'repokiln-admission-template' in object.metadata.labels && object.metadata.labels['repokiln-admission-template'] == %s" (.metadata.name | toJson) | quote }}
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: approved
+      expression: params.spec.jobTemplate.spec.template.spec
+  validations:
+    - expression: >-
+        (!has(object.spec.parallelism) || object.spec.parallelism <= 1) &&
+        (!has(object.spec.completions) || object.spec.completions <= 1) &&
+        (!has(object.spec.manualSelector) || !object.spec.manualSelector)
+      message: Managed Jobs must be single-worker Jobs without custom Pod selectors
+    - expression: >-
+        (!has(variables.pod.hostNetwork) || !variables.pod.hostNetwork) && (!has(variables.pod.hostPID) || !variables.pod.hostPID) && (!has(variables.pod.hostIPC) || !variables.pod.hostIPC) &&
+        !has(variables.pod.ephemeralContainers) &&
+        variables.pod.automountServiceAccountToken == false &&
+        variables.pod.restartPolicy == variables.approved.restartPolicy &&
+        ((!has(variables.pod.serviceAccountName) && !has(variables.approved.serviceAccountName)) ||
+        (has(variables.pod.serviceAccountName) && has(variables.approved.serviceAccountName) && variables.pod.serviceAccountName == variables.approved.serviceAccountName)) &&
+        variables.pod.securityContext == variables.approved.securityContext &&
+        ((!has(variables.pod.initContainers) && !has(variables.approved.initContainers)) ||
+        (has(variables.pod.initContainers) && has(variables.approved.initContainers) && variables.pod.initContainers == variables.approved.initContainers)) &&
+        ((!has(variables.pod.imagePullSecrets) && !has(variables.approved.imagePullSecrets)) ||
+        (has(variables.pod.imagePullSecrets) && has(variables.approved.imagePullSecrets) && variables.pod.imagePullSecrets == variables.approved.imagePullSecrets))
+      message: Job identity, initialization and security settings must match the approved template
+    - expression: >-
+        variables.approved.volumes.all(v, variables.pod.volumes.exists(w, w == v)) &&
+        variables.pod.volumes.all(v, variables.approved.volumes.exists(w, w == v) ||
+        (v.name == 'publication' && has(v.configMap) && v.configMap.name == object.metadata.name + '-manifest' &&
+        variables.approved.containers.exists(c, has(c.args) && c.args == ['--publish'])))
+      message: Jobs may mount only approved volumes and their scoped publication manifest
+    - expression: >-
+        variables.pod.containers.size() == variables.approved.containers.size() &&
+        variables.pod.containers.all(c, variables.approved.containers.exists(t,
+        c.name == t.name && c.image == t.image && c.securityContext == t.securityContext &&
+        ((!has(c.resources) && !has(t.resources)) || (has(c.resources) && has(t.resources) && c.resources == t.resources)) &&
+        !has(c.workingDir) && !has(c.envFrom) && !has(c.lifecycle) && !has(c.volumeDevices) &&
+        !has(c.livenessProbe) && !has(c.readinessProbe) && !has(c.startupProbe) && !has(c.ports) &&
+        ((!has(c.command) && !has(t.command)) || (has(c.command) && has(t.command) && c.command == t.command)) &&
+        ((!has(c.env) && !has(t.env)) || (has(c.env) && has(t.env) && c.env == t.env)) &&
+        ((!has(c.args) && !has(t.args)) || (has(c.args) && has(t.args) &&
+        (c.args == t.args ||
+        (t.args == ['snapshot'] && c.args.size() == 3 && c.args[0] == 'snapshot' && c.args[1] == '--generation' && c.args[2].matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')) ||
+        (t.args == ['replicate'] && c.args.size() == 5 && c.args[0] == 'replicate' && c.args[1] == '--generation' && c.args[2].matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$') && c.args[3] == '--repository' && c.args[4].matches('^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'))))) &&
+        t.volumeMounts.all(m, c.volumeMounts.exists(n, n == m)) &&
+        c.volumeMounts.all(m, t.volumeMounts.exists(n, n == m) ||
+        (has(t.args) && t.args == ['--publish'] && m.name == 'publication' && m.mountPath == '/publication' && m.readOnly == true && !has(m.subPath)))
+        ))
+      message: Jobs must use approved images, entrypoints, arguments, environment and mounts
+    {{- if not $.Values.webapp.enabled }}
+    - expression: {{ printf "request.userInfo.username == %s" (printf "system:serviceaccount:%s:%s-%s-trigger" $.Release.Namespace $.Release.Name (index .spec.jobTemplate.metadata.labels "repokiln-repository") | toJson) | quote }}
+      message: Trigger identities may use only their own repository template
+    {{- end }}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+spec:
+  policyName: {{ $name }}
+  validationActions: [Deny]
+  paramRef:
+    name: {{ .metadata.name }}
+    namespace: {{ $.Release.Namespace }}
+    parameterNotFoundAction: Deny
+{{- end }}
+{{- end }}
+{{- end }}

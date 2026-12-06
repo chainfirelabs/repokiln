@@ -1,0 +1,12 @@
+# Helm values overlay; applies to every repository in the release.
+# Supply your complete repositories list in your main values file.
+webapp:
+  enabled: false # Set true and configure DB/OIDC to install management in this chart.
+proxy:
+  httpProxy: http://squid.example.com:3128
+  httpsProxy: http://squid.example.com:3128
+  noProxy: localhost,127.0.0.1,.svc,.cluster.local
+# For proxy authentication, replace httpProxy/httpsProxy with:
+#   existingSecret: squid-proxy
+# The Secret must contain complete URLs in http_proxy and https_proxy keys.
+# Set proxy: {} (or omit it) for direct connections.

@@ -1,0 +1,22 @@
+# Local administrator only; no IdP credentials/group mappings required.
+# Combine with your repositories values; use a real hostname and existing DB Secret.
+webapp:
+  enabled: true
+  publicURL: https://repokiln.example.com
+  database:
+    existingSecret: repokiln-database
+  localAdmin:
+    enabled: true
+    username: admin
+  oidc:
+    enabled: false
+  auth:
+    existingSecret: "" # Generated <release>-app-auth; use a managed Secret for GitOps.
+  ingress:
+    enabled: true
+    className: traefik
+    host: repokiln.example.com
+    annotations:
+      traefik.ingress.kubernetes.io/router.entrypoints: internal-sec
+      traefik.ingress.kubernetes.io/router.tls: 'true'
+    tls: []

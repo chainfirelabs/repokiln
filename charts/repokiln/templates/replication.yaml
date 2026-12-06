@@ -1,0 +1,161 @@
+{{- $role := .Values.replication.role }}
+{{- if and (ne $role "standalone") (not .Values.webapp.enabled) }}{{ fail "replication requires webapp.enabled and PostgreSQL" }}{{ end }}
+{{- $sources := dict }}
+{{- range .Values.repositories }}
+{{- $repo := . }}
+{{- if eq (default "mirror" .mode) "replica" }}
+{{- $source := required "replica destination requires replication.source" (dig "replication" "source" "" .) }}
+{{- if hasKey $sources $source }}{{ fail "replica source keys must be unique per installation" }}{{ end }}
+{{- $_ := set $sources $source true }}
+{{- end }}
+{{- $export := dig "replication" "export" false . }}
+{{- if and $export (ne $role "primary") }}{{ fail "repository export requires replication.role primary" }}{{ end }}
+{{- if or $export (eq (default "mirror" .mode) "replica") }}
+{{- $ctx := dict "root" $ "repo" . "readOnly" false }}
+{{- $name := include "repokiln.name" $ctx }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "repokiln.auxName" (dict "base" $name "suffix" "replicate") }}
+  annotations: {repokiln-config-hash: {{ include "repokiln.configHash" $ctx | quote }}}
+spec:
+  schedule: "0 0 1 1 *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    metadata:
+      labels: {repokiln-admission-template: {{ include "repokiln.auxName" (dict "base" $name "suffix" "replicate") }}, app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-repository: {{ .name }}, repokiln-repository-id: {{ default .name .id }}, repokiln-kind: {{ if $export }}snapshot{{ else }}replicate{{ end }}}
+    spec:
+      ttlSecondsAfterFinished: {{ $.Values.jobs.syncTTLSeconds }}
+      backoffLimit: 0
+      activeDeadlineSeconds: 86400
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with $.Values.imagePullSecrets }}
+          imagePullSecrets: {{ toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            {{- include "repokiln.initStorage" (dict "root" $ "repo" . "volumeName" "data") | nindent 12 }}
+          containers:
+            - name: sync
+              image: {{ printf "%s:%s" $.Values.image.repository $.Values.image.tag | quote }}
+              command: [python3, /usr/local/bin/replication_transfer.py]
+              args: [{{ if $export }}snapshot{{ else }}replicate{{ end }}]
+              {{- if not $export }}
+              env:
+                - {name: REPLICATION_PRIMARY_URL, value: {{ $.Values.replication.primaryURL | quote }}}
+                - {name: REPLICATION_PEER_ID, value: {{ $.Values.replication.peerID | quote }}}
+                - name: REPLICATION_TOKEN
+                  valueFrom: {secretKeyRef: {name: {{ $.Values.replication.existingSecret }}, key: token}}
+                {{- if $.Values.replication.caSecret }}
+                - {name: REPLICATION_CA, value: /replication-ca/ca.crt}
+                {{- end }}
+              {{- end }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources: {{ toYaml (default $.Values.webapp.resources .syncResources) | nindent 16 }}
+              volumeMounts:
+                - name: data
+                  mountPath: /mirror
+                  {{- with .storage.subPath }}
+                  subPath: {{ . | quote }}
+                  {{- end }}
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+                {{- if and (not $export) $.Values.replication.caSecret }}
+                - {name: ca, mountPath: /replication-ca, readOnly: true}
+                {{- end }}
+          volumes:
+            - name: data
+              {{- include "repokiln.volume" $ctx | nindent 14 }}
+            - name: config
+              configMap: {name: {{ $name }}}
+            - name: tmp
+              emptyDir: {}
+            {{- if and (not $export) $.Values.replication.caSecret }}
+            - name: ca
+              secret: {secretName: {{ $.Values.replication.caSecret }}}
+            {{- end }}
+{{- if $export }}
+{{- $gateway := include "repokiln.auxName" (dict "base" $name "suffix" "replication") }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $gateway }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-gateway: {{ .name }}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-gateway: {{ .name }}}
+    spec:
+      automountServiceAccountToken: false
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gateway
+          image: {{ $.Values.webapp.image | quote }}
+          args: [replication-gateway]
+          ports: [{name: http, containerPort: 8085}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          resources: {{ toYaml $.Values.webapp.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /mirror
+              readOnly: true
+              {{- with .storage.subPath }}
+              subPath: {{ . | quote }}
+              {{- end }}
+            - {name: caller, mountPath: /gateway, readOnly: true}
+      volumes:
+        - name: data
+          {{- include "repokiln.volume" (dict "root" $ "repo" . "readOnly" true) | nindent 10 }}
+        - name: caller
+          secret: {secretName: {{ required "exported repository needs replication.existingSecret" .replication.existingSecret }}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $gateway }}
+spec:
+  selector: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-gateway: {{ .name }}}
+  ports: [{port: 8085, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $gateway }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-gateway: {{ .name }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-role: api}
+      ports: [{port: 8085, protocol: TCP}]
+{{- end }}
+{{- end }}
+{{- end }}

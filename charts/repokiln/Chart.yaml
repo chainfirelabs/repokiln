@@ -1,0 +1,12 @@
+apiVersion: v2
+name: repokiln
+description: Per-repository sync CronJobs and read-only HTTP mirrors
+version: 0.16.2
+appVersion: "0.16.2"
+type: application
+kubeVersion: ">=1.27.0-0"
+home: https://github.com/chainfirelabs/repokiln
+sources:
+  - https://github.com/chainfirelabs/repokiln
+annotations:
+  licenses: Apache-2.0
