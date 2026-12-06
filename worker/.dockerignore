@@ -1,0 +1,18 @@
+# Only application sources enter the image build context.
+**
+!Dockerfile
+!sync-repository.py
+!trigger_api.py
+!package_retention.py
+!hosted_repository.py
+!log_spool.py
+!validate_repository.py
+!replication_transfer.py
+!apk_repository.py
+!pacman_repository.py
+!apt_by_hash.py
+!log_redaction.py
+!rpm_repository.py
+
+!licenses/
+!licenses/**

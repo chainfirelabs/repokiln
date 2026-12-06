@@ -1,0 +1,33 @@
+# Separate installation, database, download credentials and storage.
+# Merge with normal webapp/PostgreSQL/auth settings; enroll this peer on the primary.
+replication:
+  role: replica
+  primaryURL: https://primary.example.com
+  peerID: REPLACE_WITH_PRIMARY_ENROLLMENT_ID
+  existingSecret: primary-peer-credential # key token: raw one-time enrollment token
+  # caSecret: primary-private-ca # optional key ca.crt
+repositories:
+  - name: local-private-debian
+    mode: replica
+    type: apt
+    replication:
+      source: private-debian # Primary's stable repository key/id (not its database UUID)
+    apt:
+      suites: [trixie]
+      components: [main]
+      architectures: [amd64]
+      source: false
+      # For non-Debian/custom repos, configure trusted PUBLIC signingKeys here.
+    access:
+      enabled: true
+      mode: basic
+      existingSecret: replica-private-readers # Different local htpasswd Secret
+      externalTLS: true
+    storage:
+      type: nfs
+      nfs: {server: nfs-replica.example.com, path: /exports/repos}
+      subPath: private-debian
+    ingress:
+      enabled: true
+      host: private-replica.example.com
+      tls: [{hosts: [private-replica.example.com], secretName: replica-tls}]

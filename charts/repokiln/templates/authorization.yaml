@@ -1,0 +1,79 @@
+{{- $managed := list }}
+{{- range .Values.repositories }}
+{{- if and .access .access.enabled (eq (default "basic" .access.mode) "managedTokens") }}
+{{- $managed = append $managed . }}
+{{- end }}
+{{- end }}
+{{- if $managed }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-download-auth
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, repokiln-role: download-auth}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ .Release.Name }}, repokiln-role: download-auth}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: authorize
+          image: {{ .Values.webapp.image | quote }}
+          args: [authorize]
+          ports: [{name: auth, containerPort: 8082}]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.webapp.database.existingSecret }}, key: DATABASE_URL}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe: {httpGet: {path: /healthz, port: auth}}
+          livenessProbe: {httpGet: {path: /healthz, port: auth}}
+          resources: {{ toYaml .Values.webapp.resources | nindent 12 }}
+          volumeMounts:
+            - {name: callers, mountPath: /auth-callers, readOnly: true}
+      volumes:
+        - name: callers
+          projected:
+            sources:
+              {{- range $managed }}
+              - secret:
+                  name: {{ .access.authorizationSecret }}
+                  items: [{key: token, path: {{ printf "%s/token" (default .name .id) | quote }}}]
+              {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-download-auth
+spec:
+  selector: {app.kubernetes.io/instance: {{ .Release.Name }}, repokiln-role: download-auth}
+  ports: [{name: auth, port: 8082, targetPort: auth}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-download-auth
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, repokiln-role: download-auth}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}, repokiln-role: web}
+      ports: [{protocol: TCP, port: 8082}]
+{{- end }}

@@ -1,0 +1,16 @@
+License text sources (these are attribution references, not corresponding-source bundles):
+apk-tools/LICENSE	https://raw.githubusercontent.com/alpinelinux/apk-tools/master/LICENSE
+archlinux-keyring/LICENSE	https://raw.githubusercontent.com/archlinux/archlinux-keyring/master/LICENSE
+musl/COPYRIGHT	https://git.musl-libc.org/cgit/musl/plain/COPYRIGHT
+openssl/LICENSE.txt	https://raw.githubusercontent.com/openssl/openssl/openssl-3.5.0/LICENSE.txt
+zlib/LICENSE	https://raw.githubusercontent.com/madler/zlib/master/LICENSE
+
+The worker invokes external debmirror with a repokiln publication hook installed.
+The hook is implemented in worker/apt_by_hash.py; the upstream debmirror license
+is preserved in dependencies/usr/share/doc/debmirror/copyright.
+
+Arch keyring version in the release build: 20260909-1 (GPL-3.0-or-later).
+Alpine package signing keys: alpine-keys 2.6-r0 (MIT),
+https://gitlab.alpinelinux.org/alpine/aports/-/tree/master/main/alpine-keys
+The key files are public verification material; their upstream package declares
+MIT without shipping a separate copyright/license file.
