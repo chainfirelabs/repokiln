@@ -1,0 +1,23 @@
+# Override the default repository list. Create the token Secret before installing.
+# Build and publish image 0.16.1, then override image.repository as appropriate.
+repositories:
+  - name: debian-13
+    type: apt
+    schedule: "0 */6 * * *"
+    suspend: true # API-only. Set false to also run scheduled syncs.
+    apt:
+      host: deb.debian.org
+      root: debian
+      suites: [trixie]
+      components: [main]
+      architectures: [amd64]
+    storage:
+      type: nfs
+      nfs: {server: nfs.example.com, path: /exports/repokiln/debian-13}
+    ingress: {enabled: true, className: nginx, host: debian.example.com}
+    trigger:
+      enabled: true
+      existingSecret: debian-trigger-token
+      tokenKey: token
+      jobTTLSeconds: 86400
+      # No API ingress by default. Use the internal Service or port forwarding.

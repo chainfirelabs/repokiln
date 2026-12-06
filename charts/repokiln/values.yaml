@@ -1,0 +1,161 @@
+# Build and push the worker image from worker/Dockerfile (context: ./worker).
+image:
+  repository: ghcr.io/chainfirelabs/repokiln
+  tag: "0.16.1"
+  pullPolicy: IfNotPresent
+webImage: nginx/nginx-unprivileged:1.30.8-alpine
+imagePullSecrets: []
+# Kubernetes Job/pod cleanup; independent of database history/log retention.
+jobs:
+  measurementTTLSeconds: 600
+  syncTTLSeconds: 3600 # Sync, publication, validation, snapshot and replica Jobs.
+  maintenanceTTLSeconds: 600
+# Global proxy environment for every repository sync Job; {} connects directly.
+# Does not configure image pulls, web servers, or the management API/controller.
+proxy: {}
+# proxy:
+#   httpProxy: http://squid.example.com:3128
+#   httpsProxy: http://squid.example.com:3128
+#   noProxy: localhost,127.0.0.1,.svc,.cluster.local
+# For authentication, replace httpProxy/httpsProxy with:
+#   existingSecret: squid-proxy # keys: http_proxy and https_proxy
+# Every entry creates an independent CronJob, ConfigMap, web Deployment and Service.
+repositories:
+  - name: debian-13
+    # Optional user-defined category, e.g. Stable, Unstable, Internal.
+    # category: Stable
+    type: apt
+    schedule: "0 */6 * * *"
+    timeZone: Etc/UTC
+    suspend: false
+    # Retain unreferenced packages for this many days after a successful sync.
+    retention:
+      enabled: false
+      days: 7
+    apt:
+      host: deb.debian.org
+      root: debian
+      suites: [trixie]
+      components: [main]
+      architectures: [amd64]
+      source: false
+      # Optional ASCII-armored signing keys; empty uses Debian archive keys.
+      signingKeys: ""
+    storage:
+      type: nfs
+      # Optional: mount a shared volume and create a dedicated directory in it.
+      # subPath: debian-13
+      nfs:
+        server: nfs.example.com
+        path: /exports/repokiln/debian-13
+      # Alternative: type: pvc and pvc: {existingClaim: my-rwx-claim}
+      # Or create a claim: pvc: {size: 500Gi, storageClassName: nfs-client}
+    ingress:
+      enabled: true
+      className: nginx
+      host: debian.example.com
+      annotations: {}
+      tls: []
+    syncResources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {cpu: "2", memory: 2Gi}
+    webResources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 500m, memory: 256Mi}
+    # Optional Helm-managed app credentials. Omitted/false leaves UI/API management enabled.
+    # bootstrap:
+    #   enabled: true
+    #   revision: "1" # Bump after rotating the referenced Secrets.
+    #   credentials:
+    #     - id: "00000000-0000-4000-8000-000000000001" # Unique canonical UUID.
+    #       name: ci-publisher
+    #       purpose: publish # Requires hosted publishing; download requires managedTokens.
+    #       existingSecret: repo-publisher
+    #       secretKey: secret # 32-128 URL-safe random characters.
+    #       expiresAt: "2027-12-01T00:00:00Z"
+    # Optional authenticated HTTP API; disabled unless explicitly enabled.
+    trigger:
+      enabled: false
+      # existingSecret: debian-trigger-token # Secret key: token (16+ characters)
+      # tokenKey: token
+      # jobTTLSeconds: 3600 # Optional override of jobs.syncTTLSeconds for trigger API Jobs
+      # ingress:
+      #   enabled: true
+      #   className: nginx
+      #   host: debian-sync.example.com
+      #   tls: [{hosts: [debian-sync.example.com], secretName: debian-sync-tls}]
+
+# Optional OIDC-protected management UI/API, controller and storage measurements.
+# Uses an external PostgreSQL instance. Disabled installs retain headless behavior.
+webapp:
+  enabled: false
+  image: ghcr.io/chainfirelabs/repokiln/webapp:0.16.1
+  publicURL: ""
+  clusterID: local
+  # Optional stable identities for moving an existing database to a new release/namespace.
+  # Keep these IDs unchanged after migration; new installations can leave them empty.
+  identity:
+    installationID: ""
+    repositoryIDs: {} # repository catalog key -> existing repository UUID
+  database:
+    existingSecret: "" # key: DATABASE_URL (postgresql+psycopg://...)
+  # Empty existingSecret: chart generates and retains <release>-app-auth.
+  # Custom Secret keys: SESSION_SECRET (32+ chars), LOCAL_ADMIN_PASSWORD (16+ chars).
+  auth:
+    trustedProxyCIDRs: [] # Trust forwarded client IPs only from these ingress proxies.
+    existingSecret: ""
+  localAdmin:
+    enabled: true
+    allowInsecureBootstrapPassword: false # Test-only: permit a short initial password.
+    username: admin # Initial bootstrap only; password change is required at first login.
+  oidc:
+    enabled: false
+    issuer: ""
+    clientID: ""
+    audience: "" # Optional distinct API audience for machine access tokens.
+    existingSecret: "" # key: OIDC_CLIENT_SECRET (session Secret is webapp.auth.existingSecret)
+  # Group names map to roles and stable repository IDs; '*' grants all repos.
+  roleBindings: {}
+  ingress:
+    enabled: false
+    className: ""
+    host: ""
+    annotations: {}
+    tls: []
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {cpu: "1", memory: 512Mi}
+  retention:
+    logDays: 30
+    historyDays: 90
+    auditDays: 180
+  validation:
+    enabled: false # Enables operator-initiated read-only metadata/reference checks.
+  logSpool:
+    enabled: false # Persistent recovery buffer; set logSpool.existingSecret per repo.
+    maxBytes: 268435456
+  notifications:
+    existingSecret: "" # keys: url (HTTPS webhook), token (HMAC signing key)
+    stalledMinutes: 60
+    lowSpacePercent: 15
+  databaseMigrationSecret: "" # Optional separate DDL credential Secret, key DATABASE_URL.
+  storage:
+    enabled: true
+    capacitySeconds: 300
+    usageSeconds: 3600
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {cpu: 500m, memory: 512Mi}
+
+# Outbound replica pull; requires the optional management app/PostgreSQL.
+replication:
+  role: standalone # standalone | primary | replica
+  maxConcurrent: 2 # Snapshot/replication Jobs per installation; 1-16
+  primaryURL: "" # HTTPS management origin of the primary, on replicas only
+  peerID: "" # Enroll on primary's Replicas page
+  existingSecret: "" # key: token; raw peer secret, never the rpl_ prefix
+  caSecret: "" # optional private CA Secret, key ca.crt
+
+# Requires cluster-scoped policy permissions and Kubernetes 1.30+ when controllers/triggers are enabled.
+jobAdmission:
+  enabled: true

@@ -1,0 +1,34 @@
+# Install with: helm upgrade --install repokiln ./charts/repokiln -f charts/repokiln/examples/alpine.yaml
+# Use a worker image built from this checkout (Alpine support requires the new image).
+repositories:
+  - name: alpine
+    type: apk
+    schedule: "0 */6 * * *"
+    timeZone: Etc/UTC
+    apk:
+      baseurl: https://dl-cdn.alpinelinux.org/alpine
+      branches: [v3.23]
+      repositories: [main, community]
+      architectures: [x86_64]
+      indexFormat: v2
+      # Empty/omitted uses Alpine public signing keys bundled in the worker.
+      # A nonempty map REPLACES that trust set. Preserve the original key filenames.
+      # signingKeys:
+      #   alpine-devel@example.com-12345678.rsa.pub: |
+      #     -----BEGIN PUBLIC KEY-----
+      #     ...
+      #     -----END PUBLIC KEY-----
+    retention:
+      enabled: true
+      days: 7
+    storage:
+      type: nfs
+      nfs: {server: nfs.example.com, path: /exports/repos}
+      subPath: alpine
+    ingress:
+      enabled: true
+      className: nginx
+      host: alpine.example.com
+      tls: [{hosts: [alpine.example.com], secretName: alpine-tls}]
+    trigger:
+      enabled: false

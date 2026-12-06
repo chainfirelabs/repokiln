@@ -1,0 +1,330 @@
+{{- $seen := dict -}}
+{{- range .Values.repositories }}
+{{- $ctx := dict "root" $ "repo" . "readOnly" false }}
+{{- $name := include "repokiln.name" $ctx }}
+{{- $access := default dict .access }}
+{{- $protected := default false $access.enabled }}
+{{- $accessMode := default "basic" $access.mode }}
+{{- $replica := eq (default "mirror" .mode) "replica" }}
+{{- if and $replica (ne $.Values.replication.role "replica") }}{{ fail "mode replica requires replication.role replica" }}{{ end }}
+{{- if and $replica (or (dig "publishing" "enabled" false .) (dig "trigger" "enabled" false .) (dig "replication" "export" false .)) }}{{ fail "replica destinations cannot publish, trigger upstream syncs or export" }}{{ end }}
+{{- $hosted := eq (default "mirror" .mode) "hosted" }}
+{{- if $protected }}
+{{- if not (or $access.externalTLS (and .ingress.enabled (or .ingress.tls (eq (index (default dict .ingress.annotations) "traefik.ingress.kubernetes.io/router.tls") "true")))) }}{{ fail "private repositories require TLS ingress or explicit access.externalTLS" }}{{ end }}
+{{- if and (eq $accessMode "managedTokens") (not $.Values.webapp.enabled) }}{{ fail "managedTokens requires webapp.enabled" }}{{ end }}
+{{- end }}
+{{- if and $hosted (dig "publishing" "enabled" false .) (not $.Values.webapp.enabled) }}{{ fail "hosted publishing requires webapp.enabled" }}{{ end }}
+{{- if gt (len $name) 52 }}{{ fail "release name plus repository name must be at most 52 characters" }}{{ end }}
+{{- if hasKey $seen .name }}{{ fail (printf "duplicate repository name: %s" .name) }}{{ end }}
+{{- $_ := set $seen .name true }}
+{{- if and (eq .storage.type "nfs") (hasKey .storage "pvc") }}{{ fail "specify only nfs or pvc storage settings" }}{{ end }}
+{{- if and (eq .storage.type "pvc") (hasKey .storage "nfs") }}{{ fail "specify only nfs or pvc storage settings" }}{{ end }}
+{{- if and (eq .storage.type "pvc") (not .storage.pvc.existingClaim) }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteMany]
+  {{- if hasKey .storage.pvc "storageClassName" }}
+  storageClassName: {{ .storage.pvc.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ required "pvc.size is required when creating a claim" .storage.pvc.size }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  repository.json: |
+    {{ omit . "storage" "ingress" "syncResources" "webResources" "trigger" "bootstrap" "category" | toJson }}
+  nginx.conf: |
+    pid /tmp/nginx.pid;
+    events { worker_connections 1024; }
+    http {
+      include /etc/nginx/mime.types;
+      default_type application/octet-stream;
+      access_log /dev/stdout;
+      error_log /dev/stderr;
+      client_body_temp_path /tmp/client_temp;
+      proxy_temp_path /tmp/proxy_temp;
+      fastcgi_temp_path /tmp/fastcgi_temp;
+      uwsgi_temp_path /tmp/uwsgi_temp;
+      scgi_temp_path /tmp/scgi_temp;
+      {{- if $protected }}
+      limit_req_zone $binary_remote_addr zone=private_requests:10m rate=20r/s;
+      {{- end }}
+      server {
+        listen 8080;
+        root /mirror/repository;
+        {{- if $protected }}
+        limit_req zone=private_requests burst=100 nodelay;
+        limit_req_status 429;
+        disable_symlinks on from=/mirror/repository;
+        {{- if eq $accessMode "basic" }}
+        auth_basic {{ default "Private repository" $access.realm | quote }};
+        auth_basic_user_file /auth-runtime/htpasswd;
+        {{- else }}
+        include /auth-runtime/caller.conf;
+        auth_request /__repo_authorization;
+        location = /__repo_authorization {
+          internal;
+          auth_request off;
+          proxy_pass http://{{ $.Release.Name }}-download-auth:8082/authorize/{{ default .name .id }};
+          proxy_pass_request_body off;
+          proxy_set_header Content-Length "";
+          proxy_set_header Authorization $http_authorization;
+          proxy_set_header X-repokiln-Caller $repo_auth_token;
+          proxy_connect_timeout 3s;
+          proxy_read_timeout 5s;
+        }
+        {{- end }}
+        {{- end }}
+        location = /healthz { {{ if $protected }}auth_basic off; {{ if eq $accessMode "managedTokens" }}auth_request off; {{ end }}{{ end }}access_log off; return 200 'ok'; }
+        location ~ /\. { deny all; }
+        location / {
+          if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+          autoindex on;
+        }
+      }
+    }
+{{- if and (not $replica) (or (not $hosted) (dig "publishing" "enabled" false .)) }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+  {{- if $.Values.webapp.enabled }}
+  annotations:
+    repokiln-config-hash: {{ include "repokiln.configHash" $ctx | quote }}
+  {{- end }}
+spec:
+  schedule: {{ default "0 0 1 1 *" .schedule | quote }}
+  timeZone: {{ default "Etc/UTC" .timeZone | quote }}
+  suspend: {{ or $hosted (default false .suspend) }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    metadata:
+      labels: {repokiln-admission-template: {{ $name }}, app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-repository: {{ .name }}, repokiln-repository-id: {{ default .name .id }}, repokiln-kind: {{ if $hosted }}publish{{ else }}sync{{ end }}}
+      {{- if $.Values.webapp.enabled }}
+      annotations: {repokiln-config-hash: {{ include "repokiln.configHash" $ctx | quote }}}
+      {{- end }}
+    spec:
+      ttlSecondsAfterFinished: {{ $.Values.jobs.syncTTLSeconds }}
+      backoffLimit: 2
+      template:
+        metadata:
+          labels: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-repository: {{ .name }}, repokiln-repository-id: {{ default .name .id }}, repokiln-role: sync}
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with $.Values.imagePullSecrets }}
+          imagePullSecrets: {{ toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            fsGroup: 1000
+            seccompProfile: {type: RuntimeDefault}
+          {{- if or .storage.subPath $hosted $replica (and $.Values.webapp.enabled $.Values.webapp.logSpool.enabled) }}
+          initContainers:
+            {{- include "repokiln.initStorage" (dict "root" $ "repo" . "volumeName" "data") | nindent 12 }}
+          {{- end }}
+          containers:
+            - name: sync
+              image: {{ printf "%s:%s" $.Values.image.repository $.Values.image.tag | quote }}
+              imagePullPolicy: {{ $.Values.image.pullPolicy }}
+              {{- if $hosted }}
+              args: [--publish]
+              {{- end }}
+              {{- if or $.Values.proxy (and $.Values.webapp.enabled $.Values.webapp.logSpool.enabled) }}
+              env:
+                {{- if and $.Values.webapp.enabled $.Values.webapp.logSpool.enabled }}
+                - {name: REPOKILN_LOG_SPOOL, value: /mirror/.log-spool}
+                - {name: REPOKILN_SPOOL_MAX_BYTES, value: {{ $.Values.webapp.logSpool.maxBytes | quote }}}
+                - name: REPOKILN_POD_UID
+                  valueFrom: {fieldRef: {fieldPath: metadata.uid}}
+                - name: REPOKILN_JOB_UID
+                  valueFrom: {fieldRef: {fieldPath: "metadata.labels['batch.kubernetes.io/controller-uid']"}}
+                - name: REPOKILN_JOB_NAME
+                  valueFrom: {fieldRef: {fieldPath: "metadata.labels['job-name']"}}
+                {{- end }}
+                {{- with $.Values.proxy }}
+                {{- if .existingSecret }}
+                - name: http_proxy
+                  valueFrom:
+                    secretKeyRef: {name: {{ .existingSecret }}, key: http_proxy}
+                - name: https_proxy
+                  valueFrom:
+                    secretKeyRef: {name: {{ .existingSecret }}, key: https_proxy}
+                {{- else }}
+                - name: http_proxy
+                  value: {{ default "" .httpProxy | quote }}
+                - name: https_proxy
+                  value: {{ default "" .httpsProxy | quote }}
+                {{- end }}
+                - name: no_proxy
+                  value: {{ default "" .noProxy | quote }}
+                - name: HTTP_PROXY
+                  value: "$(http_proxy)"
+                - name: HTTPS_PROXY
+                  value: "$(https_proxy)"
+                - name: NO_PROXY
+                  value: "$(no_proxy)"
+                {{- end }}
+              {{- end }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              {{- with .syncResources }}
+              resources: {{ toYaml . | nindent 16 }}
+              {{- end }}
+              volumeMounts:
+                - name: data
+                  mountPath: /mirror
+                  {{- with .storage.subPath }}
+                  subPath: {{ . | quote }}
+                  {{- end }}
+                {{- if $hosted }}
+                - {name: signing, mountPath: /signing, readOnly: true}
+                {{- end }}
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+                - {name: tmp, mountPath: /var/tmp}
+          volumes:
+            {{- if $hosted }}
+            - name: signing
+              secret: {secretName: {{ required "publishing.signingSecret is required" .publishing.signingSecret }}}
+            {{- end }}
+            - name: data
+              {{- include "repokiln.volume" $ctx | nindent 14 }}
+            - name: config
+              configMap: {name: {{ $name }}}
+            - name: tmp
+              emptyDir: {}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-web
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-repository: {{ .name }}, repokiln-role: web}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-repository: {{ .name }}, repokiln-role: web}
+      annotations:
+        checksum/config: {{ omit . "storage" "ingress" "syncResources" "webResources" "trigger" "bootstrap" "category" | toJson | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      {{- if or .storage.subPath $hosted $replica $protected }}
+      initContainers:
+        {{- if or .storage.subPath $hosted $replica }}
+        {{- include "repokiln.initStorage" (dict "root" $ "repo" . "volumeName" "init-data") | nindent 8 }}
+        {{- end }}
+        {{- if $protected }}
+        {{- include "repokiln.initAccess" $ctx | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: web
+          image: {{ $.Values.webImage | quote }}
+          command: [nginx, -c, /config/nginx.conf, -g, "daemon off;"]
+          ports: [{name: http, containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+          {{- with .webResources }}
+          resources: {{ toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            {{- if $protected }}
+            - {name: auth-runtime, mountPath: /auth-runtime, readOnly: true}
+            {{- end }}
+            - name: data
+              mountPath: /mirror
+              readOnly: true
+              {{- with .storage.subPath }}
+              subPath: {{ . | quote }}
+              {{- end }}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        {{- if $protected }}
+        - name: auth-runtime
+          emptyDir: {medium: Memory}
+        - name: credentials
+          secret:
+            secretName: {{ if eq $accessMode "basic" }}{{ required "access.existingSecret is required" $access.existingSecret }}{{ else }}{{ required "access.authorizationSecret is required" $access.authorizationSecret }}{{ end }}
+        {{- end }}
+        {{- if or .storage.subPath $hosted $replica }}
+        - name: init-data
+          {{- include "repokiln.volume" $ctx | nindent 10 }}
+        {{- end }}
+        - name: data
+          {{- include "repokiln.volume" (dict "root" $ "repo" . "readOnly" true) | nindent 10 }}
+        - name: config
+          configMap: {name: {{ $name }}}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-repository: {{ .name }}, repokiln-role: web}
+  ports: [{name: http, port: 80, targetPort: http}]
+{{- if .ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}
+  {{- with .ingress.annotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .ingress.className }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  {{- with .ingress.tls }}
+  tls: {{ toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    - host: {{ required "ingress.host is required when ingress is enabled" .ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $name }}
+                port: {name: http}
+{{- end }}
+{{- end }}

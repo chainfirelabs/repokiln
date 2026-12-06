@@ -1,0 +1,68 @@
+# Combine with webapp/examples/values.yaml; this replaces the repositories list.
+# Provision Secrets through your Secret manager in the release namespace:
+# company-download-authorizer: token (random 32-128 URL-safe characters)
+# company-intake: token (a different random 32-128 URL-safe value)
+# company-signing: private.key (armored OpenPGP private key), optional passphrase
+# company-spool: token (another random internal credential)
+webapp:
+  enabled: true
+  validation:
+    enabled: true
+  logSpool:
+    enabled: true
+    maxBytes: 268435456
+repositories:
+  - name: company-debian-13
+    id: company-debian-13
+    type: apt
+    mode: hosted
+    apt:
+      suites: [trixie]
+      components: [main]
+      architectures: [amd64, arm64]
+      source: false
+    publishing:
+      enabled: true
+      signingSecret: company-signing
+      intakeSecret: company-intake
+      maxUploadBytes: 536870912
+      # signingFingerprint: FULL_OPENPGP_FINGERPRINT
+    access:
+      enabled: true
+      mode: managedTokens
+      authorizationSecret: company-download-authorizer
+    logSpool:
+      existingSecret: company-spool
+    retention:
+      enabled: true
+      days: 7
+    storage:
+      type: nfs
+      subPath: company-debian-13
+      nfs: {server: nfs.example.com, path: /exports/repokiln}
+      # Alternative: type: pvc, subPath: company-debian-13,
+      # pvc: {existingClaim: repositories-rwx}
+    ingress:
+      enabled: true
+      className: traefik
+      host: packages.example.com
+      annotations:
+        traefik.ingress.kubernetes.io/router.entrypoints: internal-sec
+        traefik.ingress.kubernetes.io/router.tls: 'true'
+      tls: []
+    # Optional: bootstrap app credentials through Helm, without UI/API creation.
+    # bootstrap:
+    #   enabled: true
+    #   revision: "1"
+    #   credentials:
+    #     - id: "92583818-4ac9-46e4-ac0d-92a1d9da5903"
+    #       name: apt-readers
+    #       purpose: download
+    #       existingSecret: company-download-credential
+    #       secretKey: secret
+    #       expiresAt: "2027-12-01T00:00:00Z"
+    #     - id: "ff8606a3-f1f6-4455-b90b-3cc7254272f1"
+    #       name: ci-publisher
+    #       purpose: publish
+    #       existingSecret: company-publish-credential
+    #       expiresAt: "2027-12-01T00:00:00Z"

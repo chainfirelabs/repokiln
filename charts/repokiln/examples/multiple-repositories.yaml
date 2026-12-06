@@ -1,0 +1,72 @@
+# Replace image, NFS paths, ingress hosts, storage class and signing keys.
+# This replaces the default repository list, rather than appending to it.
+repositories:
+  - name: debian-13
+    type: apt
+    schedule: "0 */6 * * *"
+    apt:
+      host: deb.debian.org
+      root: debian
+      suites: [trixie, trixie-updates]
+      components: [main]
+      architectures: [amd64]
+    storage:
+      type: nfs
+      nfs: {server: nfs.example.com, path: /exports/repokiln/debian-13}
+    ingress: {enabled: true, className: nginx, host: debian.example.com}
+
+  # Security is a separate upstream and gets its own Job, volume and URL.
+  - name: debian-13-security
+    type: apt
+    schedule: "15 */6 * * *"
+    apt:
+      host: security.debian.org
+      root: debian-security
+      suites: [trixie-security]
+      components: [main]
+      architectures: [amd64]
+    storage:
+      type: nfs
+      nfs: {server: nfs.example.com, path: /exports/repokiln/debian-13-security}
+    ingress: {enabled: true, className: nginx, host: debian-security.example.com}
+
+  - name: ubuntu-2404
+    type: apt
+    schedule: "30 */6 * * *"
+    apt:
+      host: archive.ubuntu.com
+      root: ubuntu
+      suites: [noble, noble-updates]
+      components: [main]
+      architectures: [amd64]
+      # Paste the official Ubuntu archive public signing keys here, obtained
+      # and verified separately. A placeholder deliberately will not sync.
+      signingKeys: |
+        REPLACE_WITH_ASCII_ARMORED_UBUNTU_ARCHIVE_KEYS
+    storage:
+      type: pvc
+      pvc:
+        size: 500Gi
+        storageClassName: shared-rwx # Must support ReadWriteMany
+    ingress:
+      enabled: true
+      className: nginx
+      host: ubuntu.example.com
+      tls:
+        - hosts: [ubuntu.example.com]
+          secretName: ubuntu-mirror-tls
+
+  - name: fedora
+    type: rpm
+    schedule: "0 */12 * * *"
+    rpm:
+      # Example release: set this to the release and repository you need.
+      baseurl: https://download.fedoraproject.org/pub/fedora/linux/releases/43/Everything/x86_64/os/
+      releasever: "43"
+      signingKeys: |
+        REPLACE_WITH_ASCII_ARMORED_FEDORA_RELEASE_KEYS
+    storage:
+      type: pvc
+      pvc:
+        existingClaim: fedora-mirror-rwx
+    ingress: {enabled: true, className: nginx, host: fedora.example.com}

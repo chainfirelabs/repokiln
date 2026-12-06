@@ -1,0 +1,60 @@
+{{- if and .Values.webapp.enabled .Values.webapp.validation.enabled }}
+{{- range .Values.repositories }}
+{{- $ctx := dict "root" $ "repo" . "readOnly" true }}
+{{- $name := include "repokiln.name" $ctx }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "repokiln.auxName" (dict "base" $name "suffix" "validate") }}
+  annotations: {repokiln-config-hash: {{ include "repokiln.configHash" $ctx | quote }}}
+spec:
+  schedule: "0 0 1 1 *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    metadata:
+      labels: {repokiln-admission-template: {{ include "repokiln.auxName" (dict "base" $name "suffix" "validate") }}, app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-repository: {{ .name }}, repokiln-repository-id: {{ default .name .id }}, repokiln-kind: validation}
+    spec:
+      ttlSecondsAfterFinished: {{ $.Values.jobs.syncTTLSeconds }}
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          {{- with $.Values.imagePullSecrets }}
+          imagePullSecrets: {{ toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: sync
+              image: {{ printf "%s:%s" $.Values.image.repository $.Values.image.tag | quote }}
+              args: [--validate]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              resources: {{ toYaml $.Values.webapp.storage.resources | nindent 16 }}
+              volumeMounts:
+                - {name: config, mountPath: /config, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+                - name: data
+                  mountPath: /mirror
+                  readOnly: true
+                  {{- with .storage.subPath }}
+                  subPath: {{ . | quote }}
+                  {{- end }}
+          volumes:
+            - name: config
+              configMap: {name: {{ $name }}}
+            - name: tmp
+              emptyDir: {}
+            - name: data
+              {{- include "repokiln.volume" $ctx | nindent 14 }}
+{{- end }}
+{{- end }}

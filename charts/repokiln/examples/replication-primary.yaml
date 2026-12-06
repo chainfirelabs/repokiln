@@ -1,0 +1,31 @@
+# Merge with your normal webapp/PostgreSQL/auth settings.
+replication:
+  role: primary
+repositories:
+  - name: private-debian
+    type: apt
+    mode: mirror
+    schedule: "0 */6 * * *"
+    apt:
+      host: deb.debian.org
+      root: /debian
+      suites: [trixie]
+      components: [main]
+      architectures: [amd64]
+      source: false
+    replication:
+      export: true
+      existingSecret: private-debian-replication-gateway # key token: 32+ random characters
+    access:
+      enabled: true
+      mode: basic
+      existingSecret: primary-private-readers # key htpasswd
+      externalTLS: true
+    storage:
+      type: nfs
+      nfs: {server: nfs-primary.example.com, path: /exports/repos}
+      subPath: private-debian
+    ingress:
+      enabled: true
+      host: private-primary.example.com
+      tls: [{hosts: [private-primary.example.com], secretName: primary-tls}]
