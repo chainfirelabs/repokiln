@@ -57,6 +57,8 @@ class RunView(BaseModel):
     progress: dict[str, Any]
     operation: str = "sync"
     snapshot: dict[str, Any] = {}
+    cancel_requested_at: datetime | None = None
+    cancel_requested_by: str | None = None
 
 
 class AttemptView(BaseModel):
@@ -75,6 +77,7 @@ class RunDetail(RunView):
     attempts: list[AttemptView]
     publication_status: str | None = None
     can_restore: bool = False
+    can_cancel: bool = False
     last_activity: datetime | None = None
 
 

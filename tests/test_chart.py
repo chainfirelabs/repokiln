@@ -76,6 +76,16 @@ class ChartTests(unittest.TestCase):
             values['repositories'][0]['storage']['subPath'] = invalid
             self.render(values, success=False)
 
+    def test_controller_may_delete_jobs_for_cancellation(self):
+        values = yaml.safe_load((CHART.parents[1] / 'webapp/examples/values.yaml').read_text())
+        docs = self.render(values)
+        role = next(d for d in docs if d['kind'] == 'Role' and d['metadata']['name'].endswith('-controller'))
+        jobs = next(r for r in role['rules'] if r['resources'] == ['jobs'])
+        self.assertEqual(jobs['verbs'], ['get', 'list', 'watch', 'create', 'delete'])
+        # Still namespaced and never extended to CronJobs or other kinds.
+        cron = next(r for r in role['rules'] if r['resources'] == ['cronjobs'])
+        self.assertEqual(cron['verbs'], ['get', 'list', 'watch'])
+
     def test_optional_management_app_catalog_and_privileges(self):
         values = yaml.safe_load((CHART.parents[1] / 'webapp/examples/values.yaml').read_text())
         defaults = yaml.safe_load((CHART / 'values.yaml').read_text())

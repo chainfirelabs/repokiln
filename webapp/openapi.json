@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "repokiln management API",
-    "version": "0.16.2"
+    "version": "0.17.0"
   },
   "paths": {
     "/auth/options": {
@@ -988,6 +988,50 @@
         }
       }
     },
+    "/api/v1/runs/{identifier}/cancel": {
+      "post": {
+        "summary": "Cancel",
+        "operationId": "cancel_api_v1_runs__identifier__cancel_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "identifier",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Identifier"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/runs/{identifier}/logs": {
       "get": {
         "summary": "Logs",
@@ -1087,6 +1131,18 @@
               "minimum": 0,
               "default": 0,
               "title": "After"
+            }
+          },
+          {
+            "name": "tail",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 0,
+              "default": 0,
+              "title": "Tail"
             }
           },
           {
@@ -3217,6 +3273,29 @@
             "title": "Snapshot",
             "default": {}
           },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
+          "cancel_requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested By"
+          },
           "attempts": {
             "items": {
               "$ref": "#/components/schemas/AttemptView"
@@ -3238,6 +3317,11 @@
           "can_restore": {
             "type": "boolean",
             "title": "Can Restore",
+            "default": false
+          },
+          "can_cancel": {
+            "type": "boolean",
+            "title": "Can Cancel",
             "default": false
           },
           "last_activity": {
@@ -3421,6 +3505,29 @@
             "type": "object",
             "title": "Snapshot",
             "default": {}
+          },
+          "cancel_requested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested At"
+          },
+          "cancel_requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Requested By"
           }
         },
         "type": "object",

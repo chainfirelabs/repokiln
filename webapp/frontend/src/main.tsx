@@ -21,7 +21,11 @@ type Run = components["schemas"]["RunView"] &
   Partial<
     Pick<
       components["schemas"]["RunDetail"],
-      "attempts" | "can_restore" | "last_activity" | "publication_status"
+      | "attempts"
+      | "can_cancel"
+      | "can_restore"
+      | "last_activity"
+      | "publication_status"
     >
   >;
 type Attempt = components["schemas"]["AttemptView"];
@@ -232,6 +236,26 @@ function App() {
     const timer = setInterval(() => void openRun(job.id), 5000);
     return () => clearInterval(timer);
   }, [job?.id]);
+  const cancelRun = async (run: Run) => {
+    if (!user) return;
+    if (
+      !window.confirm(
+        "Cancel this sync? Its Job and pods are deleted. A mirror may be left partly updated until the next sync completes.",
+      )
+    )
+      return;
+    setError("");
+    try {
+      await api(`/api/v1/runs/${run.id}/cancel`, {
+        method: "POST",
+        headers: { "X-CSRF-Token": user.csrf || "" },
+      });
+      void openRun(run.id);
+      void refresh();
+    } catch (reason) {
+      setError((reason as Error).message);
+    }
+  };
   const trigger = async () => {
     if (!detail || !user) return;
     setBusy(true);
@@ -925,6 +949,20 @@ function App() {
               <span>{date(job.started_at || job.requested_at)}</span>
             </div>
             {job.reason && <p className="notice">{job.reason}</p>}
+            {job.cancel_requested_at &&
+              ["requested", "dispatching", "pending", "running"].includes(
+                job.state,
+              ) && (
+                <p className="notice" role="status">
+                  Cancellation requested {date(job.cancel_requested_at)};
+                  waiting for the controller to stop the Job.
+                </p>
+              )}
+            {job.can_cancel && (
+              <button className="secondary" onClick={() => void cancelRun(job)}>
+                Cancel sync
+              </button>
+            )}
             {typeof job.progress.stage === "string" && (
               <p>Current stage: {String(job.progress.stage)}</p>
             )}
@@ -1069,6 +1107,7 @@ function RepositoryRuns({
     </section>
   );
 }
+const LOG_TAIL = 300;
 function LogViewer({ run }: { run: Run }) {
   const [chunks, setChunks] = useState<Chunk[]>([]),
     [attempt, setAttempt] = useState(""),
@@ -1083,10 +1122,11 @@ function LogViewer({ run }: { run: Run }) {
     const append = (chunk: Chunk) => {
       if (disposed || chunk.id <= cursor.current) return;
       cursor.current = chunk.id;
-      setChunks((old) => [...old, chunk].slice(-300));
+      setChunks((old) => [...old, chunk].slice(-LOG_TAIL));
     };
+    // tail: start at the bounded window this view keeps, not the full history.
     const source = new EventSource(
-      `/api/v1/runs/${run.id}/logs/stream?after=${cursor.current}`,
+      `/api/v1/runs/${run.id}/logs/stream?after=${cursor.current}&tail=${LOG_TAIL}`,
     );
     source.onopen = () => {
       failures = 0;
@@ -1096,7 +1136,7 @@ function LogViewer({ run }: { run: Run }) {
       const chunk = JSON.parse(event.data) as Chunk;
       if (chunk.id <= cursor.current) return;
       cursor.current = chunk.id;
-      setChunks((old) => [...old, chunk].slice(-300));
+      setChunks((old) => [...old, chunk].slice(-LOG_TAIL));
     };
     source.addEventListener("authentication_required", () => {
       setStatus("Session expired — sign in again");

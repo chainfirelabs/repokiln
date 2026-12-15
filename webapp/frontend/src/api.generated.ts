@@ -361,6 +361,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{identifier}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel */
+        post: operations["cancel_api_v1_runs__identifier__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{identifier}/logs": {
         parameters: {
             query?: never;
@@ -1252,6 +1269,10 @@ export interface components {
             snapshot: {
                 [key: string]: unknown;
             };
+            /** Cancel Requested At */
+            cancel_requested_at?: string | null;
+            /** Cancel Requested By */
+            cancel_requested_by?: string | null;
             /** Attempts */
             attempts: components["schemas"]["AttemptView"][];
             /** Publication Status */
@@ -1261,6 +1282,11 @@ export interface components {
              * @default false
              */
             can_restore: boolean;
+            /**
+             * Can Cancel
+             * @default false
+             */
+            can_cancel: boolean;
             /** Last Activity */
             last_activity?: string | null;
         };
@@ -1318,6 +1344,10 @@ export interface components {
             snapshot: {
                 [key: string]: unknown;
             };
+            /** Cancel Requested At */
+            cancel_requested_at?: string | null;
+            /** Cancel Requested By */
+            cancel_requested_by?: string | null;
         };
         /** SampleView */
         SampleView: {
@@ -2033,6 +2063,37 @@ export interface operations {
             };
         };
     };
+    cancel_api_v1_runs__identifier__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                identifier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     logs_api_v1_runs__identifier__logs_get: {
         parameters: {
             query?: {
@@ -2071,6 +2132,7 @@ export interface operations {
         parameters: {
             query?: {
                 after?: number;
+                tail?: number;
             };
             header?: {
                 "last-event-id"?: string | null;

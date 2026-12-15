@@ -121,7 +121,7 @@ def create_app(settings=None):
         yield
         engine.dispose()
 
-    app = FastAPI(title="repokiln management API", version="0.16.2", lifespan=lifespan)
+    app = FastAPI(title="repokiln management API", version="0.17.0", lifespan=lifespan)
     app.state.sessions = sessions
     app.state.settings = settings
     app.state.authenticate = authentication.current
@@ -213,6 +213,16 @@ def create_app(settings=None):
             raise HTTPException(403, "Operator permission required")
         return repo
 
+    def cancellable(run, repo, identity):
+        # Sync runs only: publications promote atomically and replication runs
+        # are owned by the replication controller.
+        return (
+            run.operation == "sync"
+            and run.state in ACTIVE
+            and run.cancel_requested_at is None
+            and identity.allows(repo.key, trigger=True)
+        )
+
     def find_run(db, identifier, identity):
         run = db.get(Run, identifier)
         if run is None:
@@ -249,7 +259,7 @@ def create_app(settings=None):
     @app.get("/readyz", include_in_schema=False)
     def ready():
         with sessions() as db:
-            if db.scalar(text("SELECT version_num FROM alembic_version")) != "0006":
+            if db.scalar(text("SELECT version_num FROM alembic_version")) != "0007":
                 raise HTTPException(503, "Database migration required")
         return {"status": "ok"}
 
@@ -469,6 +479,7 @@ def create_app(settings=None):
                 and not repo.archived
                 and identity.can_publish(repo.key)
                 and repo.config.get("publishing", {}).get("enabled", False),
+                "can_cancel": cancellable(run, repo, identity),
                 "last_activity": activity,
                 **public(run),
                 "attempts": [
@@ -596,6 +607,54 @@ def create_app(settings=None):
             raise HTTPException(*error)
         return result
 
+    @app.post(
+        "/api/v1/runs/{identifier}/cancel",
+        status_code=202,
+        response_model=TriggerResult,
+    )
+    def cancel(identifier: str, request: Request, identity=Depends(current)):
+        if request.headers.get("content-length", "0") != "0" or request.headers.get(
+            "transfer-encoding"
+        ):
+            raise HTTPException(422, "This endpoint accepts no request body")
+        with sessions.begin() as db:
+            from .limits import mutation
+
+            mutation(db, identity.subject)
+            run = db.scalar(select(Run).where(Run.id == identifier).with_for_update())
+            if run is None:
+                raise HTTPException(404, "Run not found")
+            repo = find_repo(db, run.repository_id, identity, trigger=True)
+            result = {
+                "id": run.id,
+                "state": run.state,
+                "statusUrl": "/api/v1/runs/" + run.id,
+            }
+            if run.cancel_requested_at is not None:
+                return result  # Repeat requests are harmless and idempotent.
+            if run.operation != "sync":
+                raise HTTPException(409, "Only sync runs can be cancelled")
+            if run.state not in ACTIVE:
+                raise HTTPException(409, "Run is no longer active")
+            run.cancel_requested_at = now()
+            run.cancel_requested_by = identity.subject
+            db.add(
+                Event(
+                    run_id=run.id,
+                    state="cancel_requested",
+                    detail="Cancellation requested by " + identity.name,
+                )
+            )
+            db.add(
+                Audit(
+                    actor=identity.subject,
+                    action="cancel",
+                    repository_id=repo.id,
+                    result="accepted",
+                )
+            )
+        return result
+
     def read_logs(identifier, identity, after, attempt=None):
         with sessions() as db:
             find_run(db, identifier, identity)
@@ -616,6 +675,20 @@ def create_app(settings=None):
                 size += length
             return result
 
+    def tail_cursor(identifier, count):
+        """Cursor just before the run's last `count` log chunks (0 if fewer)."""
+        with sessions() as db:
+            ids = (
+                select(LogChunk.id)
+                .join(Attempt)
+                .where(Attempt.run_id == identifier)
+                .order_by(LogChunk.id.desc())
+                .limit(count)
+                .subquery()
+            )
+            oldest = db.scalar(select(func.min(ids.c.id)))
+            return oldest - 1 if oldest else 0
+
     @app.get("/api/v1/runs/{identifier}/logs", response_model=LogPage)
     def logs(
         identifier: str,
@@ -630,6 +703,7 @@ def create_app(settings=None):
         identifier: str,
         request: Request,
         after: int = Query(0, ge=0),
+        tail: int = Query(0, ge=0, le=1000),
         last_event_id: str | None = Header(None),
         identity=Depends(current),
         _slot=Depends(stream_slot),
@@ -640,11 +714,16 @@ def create_app(settings=None):
             except ValueError:
                 raise HTTPException(422, "Invalid Last-Event-ID") from None
         await asyncio.to_thread(read_logs, identifier, identity, after)
+        if tail and not after:
+            # Opening a live run: start at the last `tail` chunks instead of
+            # replaying the whole history. Reconnects resume via Last-Event-ID.
+            after = await asyncio.to_thread(tail_cursor, identifier, tail)
 
         async def stream():
             cursor = after
             # Bound connections so expiry and group changes are rechecked on reconnect.
-            for _ in range(60):
+            deadline = asyncio.get_running_loop().time() + 60
+            while asyncio.get_running_loop().time() < deadline:
                 if await request.is_disconnected():
                     break
                 try:
@@ -661,6 +740,8 @@ def create_app(settings=None):
                 for chunk in chunks:
                     cursor = chunk["id"]
                     yield f"id: {cursor}\ndata: {json.dumps(jsonable_encoder(chunk))}\n\n"
+                if chunks:
+                    continue  # Still behind: send the next page without waiting.
                 yield ": heartbeat\n\n"
                 await asyncio.sleep(1)
 

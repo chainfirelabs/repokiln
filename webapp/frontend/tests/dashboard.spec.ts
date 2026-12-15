@@ -154,6 +154,50 @@ test("overlap rejection is visible without queueing", async ({ page }) => {
   ).toContainText("not queued");
 });
 
+test("operators can cancel an active sync after confirming", async ({
+  page,
+}) => {
+  await routes(page);
+  let current: any = { ...run, can_cancel: true };
+  let cancelHeaders: Record<string, string> | null = null;
+  await page.route("**/api/v1/runs/run-1", (route) =>
+    route.fulfill({ json: current }),
+  );
+  await page.route("**/api/v1/runs/run-1/cancel", (route) => {
+    cancelHeaders = route.request().headers();
+    current = {
+      ...run,
+      can_cancel: false,
+      cancel_requested_at: stamp,
+      cancel_requested_by: "operator",
+    };
+    return route.fulfill({
+      status: 202,
+      json: { id: "run-1", state: "running", statusUrl: "/api/v1/runs/run-1" },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("heading", { name: "debian-13", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Repository details" })
+    .getByRole("button", { name: /running.*→/ })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Sync details" });
+  // Declining the confirmation sends nothing.
+  page.once("dialog", (d) => d.dismiss());
+  await dialog.getByRole("button", { name: "Cancel sync" }).click();
+  expect(cancelHeaders).toBeNull();
+  page.once("dialog", (d) => d.accept());
+  await dialog.getByRole("button", { name: "Cancel sync" }).click();
+  await expect(dialog.getByRole("status")).toContainText(
+    "Cancellation requested",
+  );
+  expect(cancelHeaders!["x-csrf-token"]).toBe("test-csrf");
+  await expect(dialog.getByRole("button", { name: "Cancel sync" })).toHaveCount(
+    0,
+  );
+});
+
 test("unauthenticated users see the identity provider sign-in", async ({
   page,
 }) => {
@@ -860,11 +904,9 @@ test("Pacman mirrors show their format and retain manual sync controls", async (
     route.fulfill({ json: arch }),
   );
   await page.goto("/");
-  const card = page
-    .getByRole("button")
-    .filter({
-      has: page.getByRole("heading", { name: "archlinux", exact: true }),
-    });
+  const card = page.getByRole("button").filter({
+    has: page.getByRole("heading", { name: "archlinux", exact: true }),
+  });
   await expect(card).toContainText("PACMAN");
   await card.click();
   const details = page.getByRole("dialog", { name: "Repository details" });

@@ -11,8 +11,8 @@ using ingress. The chart does not install an ingress controller or manage DNS.
 From the repository root:
 
 ```sh
-docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.16.2 ./worker
-docker push ghcr.io/chainfirelabs/repokiln:0.16.2
+docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.17.0 ./worker
+docker push ghcr.io/chainfirelabs/repokiln:0.17.0
 cp charts/repokiln/values.yaml mirrors.yaml
 # Edit image, repository definitions, storage, and hostnames in mirrors.yaml.
 helm upgrade --install mirrors ./charts/repokiln \

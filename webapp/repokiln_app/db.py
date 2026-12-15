@@ -75,6 +75,11 @@ class Run(Base):
     operation: Mapped[str] = mapped_column(String(20), default="sync")
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
     snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Set by the API; the controller (sole Kubernetes token holder) deletes the Job.
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    cancel_requested_by: Mapped[str | None] = mapped_column(String(500))
     __table_args__ = (
         UniqueConstraint("repository_id", "actor", "idempotency_key"),
         Index(
@@ -206,7 +211,7 @@ def database(url):
 
 
 ACTIVE = ("requested", "dispatching", "pending", "running")
-TERMINAL = ("succeeded", "failed", "rejected", "deleted", "unknown")
+TERMINAL = ("succeeded", "failed", "rejected", "deleted", "unknown", "cancelled")
 
 
 class Credential(Base):

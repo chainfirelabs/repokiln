@@ -280,6 +280,12 @@ class Controller:
                     db.flush()
                 run.job_uid, run.job_name = uid, job["metadata"]["name"]
                 state, reason = job_state(job)
+                if run.state == "cancelled":
+                    # A cancelled Job stays listed until its pods terminate
+                    # (foreground deletion): keep the repository busy so no
+                    # new sync overlaps it, but never revive the run.
+                    repo.live_busy = repo.live_busy or state in ACTIVE
+                    continue
                 previous_state = run.state
                 transition(db, run, state, reason)
                 if state == "succeeded" and previous_state != "succeeded":
@@ -333,7 +339,13 @@ class Controller:
             )
         for identifier in identifiers:
             with self.sessions.begin() as db:
-                run = db.get(Run, identifier)
+                run = db.get(Run, identifier, with_for_update=True)
+                if run.state not in ("requested", "dispatching"):
+                    continue
+                if run.cancel_requested_at and not run.job_uid:
+                    # Leave it for cancel(): it also removes a Job whose create
+                    # response was lost, which only the deterministic name finds.
+                    continue
                 repo = db.get(Repository, run.repository_id)
                 snapshot = dict(repo.config)
                 run_id, repo_id, name = run.id, repo.id, repo.name
@@ -506,10 +518,66 @@ class Controller:
             if self.dispatch_jobs is not None:
                 self.dispatch_jobs.append(job)
 
+    def cancel(self):
+        """Carry out operator cancellation requests recorded by the API."""
+        with self.sessions() as db:
+            identifiers = list(
+                db.scalars(
+                    select(Run.id)
+                    .where(
+                        Run.state.in_(ACTIVE),
+                        Run.cancel_requested_at.is_not(None),
+                    )
+                    .order_by(Run.cancel_requested_at)
+                    .limit(20)
+                )
+            )
+        for identifier in identifiers:
+            with self.sessions() as db:
+                run = db.get(Run, identifier)
+                job_uid, actor = run.job_uid, run.cancel_requested_by
+                job_name = run.job_name or "repokiln-" + run.id
+            job = self.kube.job(job_name)
+            if job and job_uid and job["metadata"]["uid"] != job_uid:
+                job = None
+            if job and not job_uid and (
+                job["metadata"].get("labels", {}).get("repokiln-run-id") != identifier
+            ):
+                job = None
+            if job and job_state(job)[0] not in ACTIVE:
+                # Finished before we got here: reconcile records the real outcome.
+                continue
+            if job and not self.kube.delete_job(job_name, job["metadata"]["uid"]):
+                # Replaced or already gone between read and delete; retry next pass.
+                continue
+            with self.sessions.begin() as db:
+                run = db.get(Run, identifier, with_for_update=True)
+                if run.state not in ACTIVE:
+                    continue
+                if job:
+                    run.job_uid, run.job_name = job["metadata"]["uid"], job_name
+                transition(
+                    db,
+                    run,
+                    "cancelled",
+                    "Cancelled by operator request"
+                    + ("; the Job and its pods were deleted" if job else ""),
+                )
+                db.add(
+                    Audit(
+                        actor=actor or "controller",
+                        action="cancel",
+                        repository_id=run.repository_id,
+                        result="cancelled",
+                    )
+                )
+
     def attach(self, identifier, job):
         with self.sessions.begin() as db:
-            run = db.get(Run, identifier)
+            run = db.get(Run, identifier, with_for_update=True)
             run.job_uid, run.job_name = job["metadata"]["uid"], job["metadata"]["name"]
+            if run.state == "cancelled":
+                return
             state, reason = job_state(job)
             transition(db, run, state, reason)
 
@@ -868,6 +936,7 @@ class Controller:
         from .replication_controller import schedule as schedule_replication
 
         schedule_replication(self)
+        self.cancel()
         self.dispatch()
         self.collect(jobs)
         self.purge()
@@ -947,6 +1016,7 @@ def main():
                     from .replication_controller import schedule as schedule_replication
 
                     schedule_replication(controller)
+                    controller.cancel()
                     controller.dispatch()
                     controller.collect(jobs)
                     if (

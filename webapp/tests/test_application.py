@@ -32,6 +32,7 @@ class FakeKube:
     def __init__(self, catalog):
         self.items = [deepcopy(catalog)]
         self.job_items, self.pod_items, self.created = [], [], []
+        self.deleted = []
         self.output = ""
         self.measurement = ""
         self.fail_create = False
@@ -99,6 +100,16 @@ class FakeKube:
             raise TimeoutError("Response was lost after successful create")
         return job
 
+    def delete_job(self, name, uid):
+        # Foreground deletion: the Job stays listed (terminating) until the
+        # test removes it, as Kubernetes keeps it until its pods are gone.
+        job = next((j for j in self.job_items if j["metadata"]["name"] == name), None)
+        if job is None or job["metadata"]["uid"] != uid:
+            return False
+        job["metadata"]["deletionTimestamp"] = "2026-01-01T00:00:00Z"
+        self.deleted.append((name, uid))
+        return True
+
     def pods(self, name):
         return [
             deepcopy(pod)
@@ -158,7 +169,7 @@ def test_migration_schema_and_roundtrip(factory, settings):
     command.downgrade(config, "base")
     command.upgrade(config, "head")
     with factory() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0006"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0007"
 
 
 def test_discovery_safe_inventory_and_archival(client, settings, factory, catalog):
@@ -803,3 +814,213 @@ def test_measurement_job_inherits_chart_cleanup_ttl(settings, factory, catalog):
     dispatch(controller, [])
     assert kube.created
     assert all(job["spec"]["ttlSecondsAfterFinished"] == 1200 for job in kube.created)
+
+
+def running_manual_sync(client, controller, kube, identifier):
+    accepted = client.post(
+        f"/api/v1/repositories/{identifier}/sync",
+        headers={"Idempotency-Key": "to-cancel"},
+    ).json()
+    controller.dispatch()
+    kube.job_items[0]["status"] = {"active": 1}
+    controller.reconcile()
+    return accepted["id"]
+
+
+def test_cancel_running_sync_deletes_job_and_blocks_overlap_until_gone(
+    client, settings, factory, catalog
+):
+    controller, kube, identifier = observer(settings, factory, catalog)
+    run_id = running_manual_sync(client, controller, kube, identifier)
+    detail = client.get(f"/api/v1/runs/{run_id}").json()
+    assert detail["state"] == "running" and detail["can_cancel"]
+
+    response = client.post(f"/api/v1/runs/{run_id}/cancel")
+    assert response.status_code == 202, response.text
+    detail = client.get(f"/api/v1/runs/{run_id}").json()
+    # Recorded only: the API holds no Kubernetes token.
+    assert detail["state"] == "running"
+    assert detail["cancel_requested_at"] and not detail["can_cancel"]
+    assert not kube.deleted
+    # Repeat requests are idempotent.
+    assert client.post(f"/api/v1/runs/{run_id}/cancel").status_code == 202
+
+    controller.cancel()
+    job = kube.created[0]["metadata"]
+    assert kube.deleted == [(job["name"], job["uid"])]
+    detail = client.get(f"/api/v1/runs/{run_id}").json()
+    assert detail["state"] == "cancelled" and detail["finished_at"]
+    assert "operator request" in detail["reason"]
+
+    # Pods are still terminating: the run stays cancelled, the repository busy.
+    controller.reconcile()
+    assert client.get(f"/api/v1/runs/{run_id}").json()["state"] == "cancelled"
+    blocked = client.post(
+        f"/api/v1/repositories/{identifier}/sync",
+        headers={"Idempotency-Key": "too-soon"},
+    )
+    assert blocked.status_code == 409
+
+    kube.job_items = []
+    controller.reconcile()
+    assert client.get(f"/api/v1/runs/{run_id}").json()["state"] == "cancelled"
+    assert (
+        client.post(
+            f"/api/v1/repositories/{identifier}/sync",
+            headers={"Idempotency-Key": "after"},
+        ).status_code
+        == 202
+    )
+    events = client.get(f"/api/v1/runs/{run_id}/events").json()["items"]
+    assert [e["state"] for e in events][-2:] == ["cancel_requested", "cancelled"]
+    assert client.post(f"/api/v1/runs/{run_id}/cancel").status_code == 202
+
+
+def test_cancel_before_dispatch_never_creates_a_job(client, settings, factory, catalog):
+    controller, kube, identifier = observer(settings, factory, catalog)
+    accepted = client.post(
+        f"/api/v1/repositories/{identifier}/sync",
+        headers={"Idempotency-Key": "queued"},
+    ).json()
+    assert client.post(f"/api/v1/runs/{accepted['id']}/cancel").status_code == 202
+    controller.tick()
+    assert not kube.created and not kube.deleted
+    assert client.get(accepted["statusUrl"]).json()["state"] == "cancelled"
+
+
+def test_cancel_removes_job_whose_create_response_was_lost(
+    client, settings, factory, catalog
+):
+    controller, kube, identifier = observer(settings, factory, catalog)
+    accepted = client.post(
+        f"/api/v1/repositories/{identifier}/sync",
+        headers={"Idempotency-Key": "lost-then-cancel"},
+    ).json()
+    kube.fail_create = True
+    with pytest.raises(TimeoutError):
+        controller.dispatch()
+    with factory() as db:
+        assert db.get(Run, accepted["id"]).job_uid is None
+    assert client.post(f"/api/v1/runs/{accepted['id']}/cancel").status_code == 202
+    controller.cancel()
+    assert kube.deleted == [
+        ("repokiln-" + accepted["id"], kube.created[0]["metadata"]["uid"])
+    ]
+    assert client.get(accepted["statusUrl"]).json()["state"] == "cancelled"
+
+
+def test_cancel_scheduled_sync(client, settings, factory, catalog):
+    controller, kube, identifier = observer(settings, factory, catalog)
+    kube.job_items = [external_job("scheduled")]
+    controller.reconcile()
+    with factory() as db:
+        run_id = db.scalar(select(Run.id))
+    assert client.post(f"/api/v1/runs/{run_id}/cancel").status_code == 202
+    controller.cancel()
+    assert kube.deleted == [("scheduled", "uid-scheduled")]
+    assert client.get(f"/api/v1/runs/{run_id}").json()["state"] == "cancelled"
+
+
+def test_job_finishing_before_cancellation_keeps_real_outcome(
+    client, settings, factory, catalog
+):
+    controller, kube, identifier = observer(settings, factory, catalog)
+    run_id = running_manual_sync(client, controller, kube, identifier)
+    assert client.post(f"/api/v1/runs/{run_id}/cancel").status_code == 202
+    kube.job_items[0]["status"] = {
+        "conditions": [{"type": "Complete", "status": "True"}]
+    }
+    controller.cancel()
+    assert not kube.deleted
+    controller.reconcile()
+    assert client.get(f"/api/v1/runs/{run_id}").json()["state"] == "succeeded"
+
+
+def test_cancel_rejects_finished_runs_other_operations_and_viewers(
+    client, app, settings, factory, catalog
+):
+    controller, kube, identifier = observer(settings, factory, catalog)
+    kube.job_items = [
+        external_job("done", state="succeeded"),
+        external_job("check", kind="validation"),
+    ]
+    controller.reconcile()
+    with factory() as db:
+        runs = {r.job_name: r.id for r in db.scalars(select(Run))}
+    finished = client.post(f"/api/v1/runs/{runs['done']}/cancel")
+    assert finished.status_code == 409 and "no longer active" in finished.text
+    validation = client.post(f"/api/v1/runs/{runs['check']}/cancel")
+    assert validation.status_code == 409 and "Only sync" in validation.text
+    assert client.post("/api/v1/runs/missing/cancel").status_code == 404
+
+    kube.job_items = [external_job("live")]
+    controller.reconcile()
+    with factory() as db:
+        live = db.scalar(select(Run.id).where(Run.job_name == "live"))
+    app.state.authenticate = lambda request: Identity(
+        "reader", "Reader", ["readers"], settings.role_bindings
+    )
+    assert client.get(f"/api/v1/runs/{live}").json()["can_cancel"] is False
+    assert client.post(f"/api/v1/runs/{live}/cancel").status_code == 403
+    app.state.authenticate = lambda request: Identity(
+        "none", "None", ["unknown"], settings.role_bindings
+    )
+    assert client.post(f"/api/v1/runs/{live}/cancel").status_code == 404
+
+
+def stream_ids(client, url, headers=None):
+    """Chunk ids sent before the first heartbeat, i.e. before catching up."""
+    ids = []
+    with client.stream("GET", url, headers=headers or {}) as response:
+        assert response.status_code == 200, response.read()
+        for line in response.iter_lines():
+            if line.startswith("id: "):
+                ids.append(int(line[4:]))
+            elif line.startswith(": heartbeat"):
+                break
+    return ids
+
+
+def test_log_stream_starts_at_tail_and_sends_backlog_without_pausing(
+    client, settings, factory, catalog
+):
+    _, _, identifier = observer(settings, factory, catalog)
+    with factory.begin() as db:
+        run = Run(
+            repository_id=identifier,
+            origin="manual",
+            state="running",
+            config_hash="a" * 64,
+        )
+        db.add(run)
+        db.flush()
+        attempt = Attempt(
+            run_id=run.id, pod_uid="pod-tail", pod_name="sync-tail", state="Running"
+        )
+        db.add(attempt)
+        db.flush()
+        db.add_all(
+            LogChunk(attempt_id=attempt.id, content=f"[{n:3d}%] line\n")
+            for n in range(450)
+        )
+        db.flush()
+        run_id = run.id
+        all_ids = list(
+            db.scalars(
+                select(LogChunk.id)
+                .where(LogChunk.attempt_id == attempt.id)
+                .order_by(LogChunk.id)
+            )
+        )
+    url = f"/api/v1/runs/{run_id}/logs/stream"
+    # Opening a live run jumps to the last chunks instead of replaying history.
+    assert stream_ids(client, url + "?tail=300") == all_ids[-300:]
+    # Without tail the full backlog (several pages) arrives before any pause.
+    assert stream_ids(client, url) == all_ids
+    # Reconnects resume from Last-Event-ID; tail never skips missed chunks.
+    resumed = stream_ids(
+        client, url + "?tail=5", headers={"Last-Event-ID": str(all_ids[99])}
+    )
+    assert resumed == all_ids[100:]
+    # Fewer chunks than the tail: everything is sent.
+    assert stream_ids(client, url + "?tail=1000") == all_ids

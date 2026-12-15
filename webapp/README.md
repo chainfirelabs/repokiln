@@ -15,6 +15,13 @@ configuration revisions and application state. NGINX serves packages independent
 - Operations: scheduled, external and manual Jobs; durable requests, configuration
   snapshots, attempts, events and history. Overlaps return 409; dispatch races are
   permanently rejected. Worker lock contention exits 75 rather than waiting.
+- Cancellation: operators can cancel an active sync run (scheduled, external or
+  manual) from its run view or `POST /api/v1/runs/{id}/cancel`. The API only records
+  the request; the controller deletes the Job (foreground, UID-preconditioned) and
+  marks the run `cancelled`. The repository stays busy until the pods terminate, so
+  a new sync cannot overlap the old one. Mirror syncs write in place: a cancelled
+  sync can leave the mirror partly updated until the next successful sync.
+  Publication, validation and replication runs cannot be cancelled.
 - Logs: redaction, checksummed compressed database chunks, resumable authenticated
   SSE and polling fallback. Optional bounded worker storage spool permits replay
   after collection outages; cleanup requires committed checksum acknowledgements.
@@ -41,8 +48,8 @@ configuration revisions and application state. NGINX serves packages independent
 Build and publish images through your usual release workflow before installation:
 
 ```sh
-docker build -t ghcr.io/chainfirelabs/repokiln:0.16.2 ./worker
-docker build -t ghcr.io/chainfirelabs/repokiln/webapp:0.16.2 ./webapp
+docker build -t ghcr.io/chainfirelabs/repokiln:0.17.0 ./worker
+docker build -t ghcr.io/chainfirelabs/repokiln/webapp:0.17.0 ./webapp
 ```
 
 Use [examples/values.yaml](examples/values.yaml) alongside repository values.
@@ -407,6 +414,8 @@ PYTHON=./.venv/bin/python webapp/scripts/test-postgres.sh
 
 Run `alembic -c webapp/alembic.ini upgrade head` before services; migration `0006`
 adds indexes for dashboard reads, throttling and retention without changing stored data.
+Migration `0007` adds two nullable run columns for cancellation requests
+(metadata-only on PostgreSQL); the API reports not-ready until it is applied.
 Do not run the new API against an older schema. There is no
 implicit schema creation. Run `python -m repokiln_app api` and `... controller`
 with `PYTHONPATH=webapp`. API settings include `DATABASE_URL`, `PUBLIC_URL`,

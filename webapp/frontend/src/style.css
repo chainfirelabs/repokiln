@@ -402,6 +402,7 @@ header {
   color: var(--warning);
 }
 .badge.unknown,
+.badge.cancelled,
 .badge.not_synced,
 .badge.initial_sync_incomplete {
   background: var(--surface-hover);

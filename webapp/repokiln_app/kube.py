@@ -72,6 +72,29 @@ class Kubernetes:
                 return self.job(body["metadata"]["name"])
             raise
 
+    def delete_job(self, name, uid):
+        """Delete one Job, only if it is still the exact object (uid) observed.
+
+        Foreground propagation keeps the Job visible, and therefore still counted
+        as active by overlap checks, until its pods have terminated.
+        Returns False when the Job is already gone or was replaced.
+        """
+        try:
+            self.batch.delete_namespaced_job(
+                name,
+                self.namespace,
+                body=client.V1DeleteOptions(
+                    propagation_policy="Foreground",
+                    preconditions=client.V1Preconditions(uid=uid),
+                ),
+                _request_timeout=15,
+            )
+            return True
+        except ApiException as error:
+            if error.status in (404, 409):
+                return False
+            raise
+
     def ensure_manifest(self, name, manifest, labels):
         body = {
             "apiVersion": "v1",
