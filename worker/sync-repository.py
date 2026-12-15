@@ -183,7 +183,11 @@ def sync_rpm(config, target):
 def download_rpm(config, target):
     event("metadata")
     rpm = config["rpm"]
-    if urlsplit(rpm["baseurl"]).scheme != apk_repository.method(rpm, "RPM"):
+    # Network base URLs must match the configured method; other schemes keep the
+    # previous worker behaviour (the chart schema only admits http/https).
+    method = apk_repository.method(rpm, "RPM")
+    scheme = urlsplit(rpm["baseurl"]).scheme
+    if scheme in apk_repository.METHODS and scheme != method:
         raise ValueError(
             "RPM baseurl must use the configured method (https unless method: http)"
         )

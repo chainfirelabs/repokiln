@@ -58,6 +58,12 @@ class WorkerTests(unittest.TestCase):
             with patch.object(worker.Path, 'write_text') as write, patch.object(worker.Path, 'mkdir'), patch.object(worker.package_retention, 'current_references', return_value=set()), patch.object(worker, 'run'):
                 worker.download_rpm(config, Path(directory))
             self.assertIn('baseurl=http://example.com/repo/\n', write.call_args_list[0].args[0])
+        # Local file:// fixtures (used by the image smoke test) are not network methods.
+        config = {'rpm': {'baseurl': 'file:///fixture/upstream', 'releasever': '43', 'signingKeys': 'keys'}}
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(worker.Path, 'write_text'), patch.object(worker.Path, 'mkdir'), patch.object(worker.package_retention, 'current_references', return_value=set()), patch.object(worker, 'run') as run:
+                worker.download_rpm(config, Path(directory))
+            self.assertTrue(run.called)
 
     def test_upstream_failure_propagates(self):
         config = {'apt': {'host': 'deb.debian.org', 'root': 'debian',
