@@ -79,6 +79,12 @@
           "apt": {
             "type": "object",
             "properties": {
+              "method": {
+                "enum": [
+                  "https",
+                  "http"
+                ]
+              },
               "host": {
                 "type": "string",
                 "minLength": 1
@@ -127,10 +133,40 @@
           },
           "rpm": {
             "type": "object",
+            "if": {
+              "properties": {
+                "method": {
+                  "const": "http"
+                }
+              },
+              "required": [
+                "method"
+              ]
+            },
+            "then": {
+              "properties": {
+                "baseurl": {
+                  "pattern": "^http://[^\\r\\n]+$"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "baseurl": {
+                  "pattern": "^https://[^\\r\\n]+$"
+                }
+              }
+            },
             "properties": {
+              "method": {
+                "enum": [
+                  "https",
+                  "http"
+                ]
+              },
               "baseurl": {
                 "type": "string",
-                "pattern": "^https://[^\\r\\n]+$"
+                "pattern": "^https?://[^\\r\\n]+$"
               },
               "releasever": {
                 "type": "string",
@@ -263,6 +299,10 @@
               "host": {
                 "type": "string",
                 "minLength": 1
+              },
+              "path": {
+                "type": "string",
+                "pattern": "^/$|^(/[A-Za-z0-9][A-Za-z0-9._-]*)+/?$"
               },
               "className": {
                 "type": "string"
@@ -577,10 +617,40 @@
               "repositories",
               "architectures"
             ],
+            "if": {
+              "properties": {
+                "method": {
+                  "const": "http"
+                }
+              },
+              "required": [
+                "method"
+              ]
+            },
+            "then": {
+              "properties": {
+                "baseurl": {
+                  "pattern": "^http://"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "baseurl": {
+                  "pattern": "^https://"
+                }
+              }
+            },
             "properties": {
+              "method": {
+                "enum": [
+                  "https",
+                  "http"
+                ]
+              },
               "baseurl": {
                 "type": "string",
-                "pattern": "^https://"
+                "pattern": "^https?://"
               },
               "branches": {
                 "type": "array",
@@ -639,10 +709,40 @@
               "repositories",
               "architectures"
             ],
+            "if": {
+              "properties": {
+                "method": {
+                  "const": "http"
+                }
+              },
+              "required": [
+                "method"
+              ]
+            },
+            "then": {
+              "properties": {
+                "baseurl": {
+                  "pattern": "^http://"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "baseurl": {
+                  "pattern": "^https://"
+                }
+              }
+            },
             "properties": {
+              "method": {
+                "enum": [
+                  "https",
+                  "http"
+                ]
+              },
               "baseurl": {
                 "type": "string",
-                "pattern": "^https://"
+                "pattern": "^https?://"
               },
               "repositories": {
                 "type": "array",

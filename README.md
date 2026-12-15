@@ -64,10 +64,10 @@ upgrades. Publish a new worker tag after each rebuild and update Helm values.
 ## Install
 
 ```sh
-docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.17.0 ./worker
-docker push ghcr.io/chainfirelabs/repokiln:0.17.0
-docker build --pull -t ghcr.io/chainfirelabs/repokiln/webapp:0.17.0 ./webapp
-docker push ghcr.io/chainfirelabs/repokiln/webapp:0.17.0
+docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.18.0 ./worker
+docker push ghcr.io/chainfirelabs/repokiln:0.18.0
+docker build --pull -t ghcr.io/chainfirelabs/repokiln/webapp:0.18.0 ./webapp
+docker push ghcr.io/chainfirelabs/repokiln/webapp:0.18.0
 cp charts/repokiln/values.yaml mirrors.yaml
 # Edit the image reference, repositories, storage and ingress hostnames.
 helm upgrade --install mirrors ./charts/repokiln \
@@ -184,9 +184,9 @@ Current publication targets:
 
 | Artifact | GHCR reference | Version source |
 | --- | --- | --- |
-| Worker | `ghcr.io/chainfirelabs/repokiln:0.17.0` | Chart `appVersion` and default worker image tag |
-| Webapp | `ghcr.io/chainfirelabs/repokiln/webapp:0.17.0` | Frontend package/lockfile, OpenAPI version and default webapp image |
-| Helm chart | `oci://ghcr.io/chainfirelabs/repokiln/charts/repokiln:0.17.0` | Chart `version` |
+| Worker | `ghcr.io/chainfirelabs/repokiln:0.18.0` | Chart `appVersion` and default worker image tag |
+| Webapp | `ghcr.io/chainfirelabs/repokiln/webapp:0.18.0` | Frontend package/lockfile, OpenAPI version and default webapp image |
+| Helm chart | `oci://ghcr.io/chainfirelabs/repokiln/charts/repokiln:0.18.0` | Chart `version` |
 
 Images also receive `sha-<full GitHub commit SHA>` tags. The workflow validates
 the version sources before publishing; a `v*` Git tag must match the chart
@@ -213,5 +213,5 @@ After the first successful publication:
 
 ```sh
 helm upgrade --install repokiln oci://ghcr.io/chainfirelabs/repokiln/charts/repokiln \
-  --version 0.17.0 --namespace repokiln --create-namespace -f mirrors.yaml
+  --version 0.18.0 --namespace repokiln --create-namespace -f mirrors.yaml
 ```

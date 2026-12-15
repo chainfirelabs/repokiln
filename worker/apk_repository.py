@@ -18,6 +18,33 @@ DEFAULT_KEYS = Path("/usr/share/repokiln/alpine-keys")
 INDEX_LIMIT = 64 * 1024 * 1024
 JSON_LIMIT = 128 * 1024 * 1024
 PACKAGE_LIMIT = 32 * 1024**3
+METHODS = ("https", "http")
+
+
+def method(value, label):
+    """Upstream transport: HTTPS unless plain HTTP is explicitly selected."""
+    chosen = value.get("method", "https")
+    if chosen not in METHODS:
+        raise ValueError("Invalid " + label + " method")
+    return chosen
+
+
+def upstream_url(value, label):
+    """Validate baseurl against the configured method; signatures carry trust."""
+    url = urlsplit(value.get("baseurl", ""))
+    if (
+        url.scheme != method(value, label)
+        or not url.hostname
+        or url.username
+        or url.password
+        or url.query
+        or url.fragment
+    ):
+        raise ValueError(
+            label
+            + " upstream URL must use the configured method (https unless"
+            " method: http) and contain no credentials"
+        )
 
 
 def settings(config):
@@ -39,18 +66,9 @@ def settings(config):
             raise ValueError("Invalid APK " + field)
     if value.get("indexFormat", "v2") not in ("v2", "v3"):
         raise ValueError("Invalid APK indexFormat")
-    base = value.get("baseurl", "")
+    method(value, "APK")
     if config.get("mode", "mirror") != "replica":
-        url = urlsplit(base)
-        if (
-            url.scheme != "https"
-            or not url.hostname
-            or url.username
-            or url.password
-            or url.query
-            or url.fragment
-        ):
-            raise ValueError("APK upstream must be an HTTPS URL without credentials")
+        upstream_url(value, "APK")
     return value
 
 
@@ -223,7 +241,9 @@ def validate(config, root):
 class SecureRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         parsed = urlsplit(newurl)
-        if parsed.scheme != "https" or parsed.username or parsed.password:
+        # Plain HTTP is only followed from an HTTP request: never downgrade HTTPS.
+        allowed = ("https",) if urlsplit(req.full_url).scheme == "https" else METHODS
+        if parsed.scheme not in allowed or parsed.username or parsed.password:
             raise ValueError("Unsafe APK upstream redirect")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 

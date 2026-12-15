@@ -1,7 +1,16 @@
 {{- $seen := dict -}}
+{{- $routes := dict -}}
 {{- range .Values.repositories }}
 {{- $ctx := dict "root" $ "repo" . "readOnly" false }}
 {{- $name := include "repokiln.name" $ctx }}
+{{- $path := include "repokiln.ingressPath" (default dict .ingress) }}
+{{- if .ingress.enabled }}
+{{- $host := .ingress.host }}
+{{- range (default list (get $routes $host)) }}
+{{- if or (eq . $path) (eq . "/") (eq $path "/") (hasPrefix (printf "%s/" .) $path) (hasPrefix (printf "%s/" $path) .) }}{{ fail (printf "ingress paths %s and %s overlap on host %s" . $path $host) }}{{ end }}
+{{- end }}
+{{- $_ := set $routes $host (append (default list (get $routes $host)) $path) }}
+{{- end }}
 {{- $access := default dict .access }}
 {{- $protected := default false $access.enabled }}
 {{- $accessMode := default "basic" $access.mode }}
@@ -63,6 +72,7 @@ data:
       server {
         listen 8080;
         root /mirror/repository;
+        absolute_redirect off;
         {{- if $protected }}
         limit_req zone=private_requests burst=100 nodelay;
         limit_req_status 429;
@@ -88,10 +98,21 @@ data:
         {{- end }}
         location = /healthz { {{ if $protected }}auth_basic off; {{ if eq $accessMode "managedTokens" }}auth_request off; {{ end }}{{ end }}access_log off; return 200 'ok'; }
         location ~ /\. { deny all; }
+        {{- if eq $path "/" }}
         location / {
           if ($request_method !~ ^(GET|HEAD)$) { return 405; }
           autoindex on;
         }
+        {{- else }}
+        location = {{ $path }}/healthz { {{ if $protected }}auth_basic off; {{ if eq $accessMode "managedTokens" }}auth_request off; {{ end }}{{ end }}access_log off; return 200 'ok'; }
+        location = {{ $path }} { return 301 {{ $path }}/; }
+        location {{ $path }}/ {
+          alias /mirror/repository/;
+          if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+          autoindex on;
+        }
+        location / { return 404; }
+        {{- end }}
       }
     }
 {{- if and (not $replica) (or (not $hosted) (dig "publishing" "enabled" false .)) }}
@@ -226,7 +247,9 @@ spec:
     metadata:
       labels: {app.kubernetes.io/instance: {{ $.Release.Name }}, repokiln-repository: {{ .name }}, repokiln-role: web}
       annotations:
-        checksum/config: {{ omit . "storage" "ingress" "syncResources" "webResources" "trigger" "bootstrap" "category" | toJson | sha256sum }}
+        {{- $checksum := omit . "storage" "ingress" "syncResources" "webResources" "trigger" "bootstrap" "category" | toJson }}
+        {{- if ne $path "/" }}{{ $checksum = printf "%s path=%s" $checksum $path }}{{ end }}
+        checksum/config: {{ $checksum | sha256sum }}
     spec:
       automountServiceAccountToken: false
       {{- with $.Values.imagePullSecrets }}
@@ -320,7 +343,7 @@ spec:
     - host: {{ required "ingress.host is required when ingress is enabled" .ingress.host | quote }}
       http:
         paths:
-          - path: /
+          - path: {{ $path | quote }}
             pathType: Prefix
             backend:
               service:

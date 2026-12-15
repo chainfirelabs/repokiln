@@ -139,13 +139,17 @@ def test_alpine_settings_are_visible_without_public_key_payloads(
     values = {field["key"]: field["value"] for field in section["fields"]}
     assert values["apk.baseurl"] == "https://example.com/alpine"
     assert values["apk.branches"] == "v3.23"
+    assert values["apk.method"] == "https"
     assert "public-key-payload-marker" not in response.text
 
 
 def test_pacman_settings_are_safe_and_visible(client, settings, factory, catalog):
     catalog["type"] = "pacman"
+    catalog["url"] = "https://mirror.example.com/archlinux"
+    catalog["ingress"] = {"enabled": True, "host": "mirror.example.com", "path": "/archlinux"}
     catalog["pacman"] = {
-        "baseurl": "https://example.com/arch",
+        "baseurl": "http://example.com/arch",
+        "method": "http",
         "repositories": ["core", "extra"],
         "architectures": ["x86_64"],
         "includeFiles": True,
@@ -162,4 +166,8 @@ def test_pacman_settings_are_safe_and_visible(client, settings, factory, catalog
     assert values["pacman.repositories"] == "core, extra"
     assert values["pacman.includeFiles"] is True
     assert values["pacman.requireDatabaseSignature"] is False
+    assert values["pacman.method"] == "http"
+    assert values["ingress.path"] == "/archlinux"
+    assert values["url"] == "https://mirror.example.com/archlinux"
+    assert values["pacman.baseurl"] == "http://example.com/arch"
     assert "public-key-payload-marker" not in response.text

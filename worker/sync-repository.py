@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+import apk_repository
 import package_retention
 
 REDACTIONS = set()
@@ -129,6 +130,7 @@ def run(args, **kwargs):
 def sync_apt(config, target):
     event("metadata")
     apt = config["apt"]
+    method = apk_repository.method(apt, "APT")
     keyring = Path("/usr/share/keyrings/debian-archive-keyring.gpg")
     if apt.get("signingKeys"):
         keyring = Path("/tmp/archive-keyring.gpg")
@@ -138,7 +140,7 @@ def sync_apt(config, target):
         )
     args = [
         "debmirror",
-        "--method=https",
+        "--method=" + method,
         "--host=" + apt["host"],
         "--root=" + apt["root"],
         "--dist=" + ",".join(apt["suites"]),
@@ -181,6 +183,10 @@ def sync_rpm(config, target):
 def download_rpm(config, target):
     event("metadata")
     rpm = config["rpm"]
+    if urlsplit(rpm["baseurl"]).scheme != apk_repository.method(rpm, "RPM"):
+        raise ValueError(
+            "RPM baseurl must use the configured method (https unless method: http)"
+        )
     # Generate a single upstream definition. Explicit base URLs keep release and
     # architecture selection independent of the worker's host distribution.
     repo_file = Path("/tmp/upstream.repo")
@@ -258,8 +264,6 @@ def sync_repository(config, target):
         pacman_repository.sync(config, target, event)
         references = pacman_repository.referenced(config, target)
     elif config["type"] == "apk":
-        import apk_repository
-
         apk_repository.sync(config, target, event)
         references = apk_repository.referenced(config, target)
     else:

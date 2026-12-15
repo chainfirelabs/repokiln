@@ -1,7 +1,7 @@
 # Build and push the worker image from worker/Dockerfile (context: ./worker).
 image:
   repository: ghcr.io/chainfirelabs/repokiln
-  tag: "0.17.0"
+  tag: "0.18.0"
   pullPolicy: IfNotPresent
 webImage: nginx/nginx-unprivileged:1.30.8-alpine
 imagePullSecrets: []
@@ -33,6 +33,8 @@ repositories:
       enabled: false
       days: 7
     apt:
+      # Upstream transport: https (default) or http. Signatures are still verified.
+      # method: https
       host: deb.debian.org
       root: debian
       suites: [trixie]
@@ -54,6 +56,8 @@ repositories:
       enabled: true
       className: nginx
       host: debian.example.com
+      # Optional URL prefix, e.g. /debian; repositories with different paths can share a host.
+      # path: /
       annotations: {}
       tls: []
     syncResources:
@@ -89,7 +93,7 @@ repositories:
 # Uses an external PostgreSQL instance. Disabled installs retain headless behavior.
 webapp:
   enabled: false
-  image: ghcr.io/chainfirelabs/repokiln/webapp:0.17.0
+  image: ghcr.io/chainfirelabs/repokiln/webapp:0.18.0
   publicURL: ""
   clusterID: local
   # Optional stable identities for moving an existing database to a new release/namespace.

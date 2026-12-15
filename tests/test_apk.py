@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.request import Request
 
 import yaml
 
@@ -36,15 +37,51 @@ class AlpineTests(unittest.TestCase):
             ("baseurl", "http://example.com"),
             ("baseurl", "https://user:secret@example.com"),
             ("indexFormat", "auto"),
+            ("method", "ftp"),
+            ("method", "http"),  # Explicit HTTP still requires an http:// URL.
         ]:
             config = copy.deepcopy(CONFIG)
             config["apk"][key] = value
             with self.assertRaises(ValueError):
                 apk.settings(config)
         config = copy.deepcopy(CONFIG)
+        config["apk"].update(method="http", baseurl="http://dl-cdn.alpinelinux.org/alpine")
+        self.assertEqual(apk.settings(config)["method"], "http")
+        config["apk"]["baseurl"] = "http://user:secret@example.com"
+        with self.assertRaises(ValueError):
+            apk.settings(config)
+        config = copy.deepcopy(CONFIG)
         config["mode"] = "hosted"
         with self.assertRaises(ValueError):
             apk.settings(config)
+
+    def test_redirects_never_downgrade_https(self):
+        handler = apk.SecureRedirect()
+
+        def follow(source, target):
+            return handler.redirect_request(
+                Request(source), None, 302, "Found", {}, target
+            )
+
+        self.assertEqual(
+            follow("https://a.example/x", "https://b.example/x").full_url,
+            "https://b.example/x",
+        )
+        self.assertEqual(
+            follow("http://a.example/x", "http://b.example/x").full_url,
+            "http://b.example/x",
+        )
+        self.assertEqual(
+            follow("http://a.example/x", "https://b.example/x").full_url,
+            "https://b.example/x",
+        )
+        for source, target in [
+            ("https://a.example/x", "http://b.example/x"),
+            ("http://a.example/x", "ftp://b.example/x"),
+            ("http://a.example/x", "http://user:secret@b.example/x"),
+        ]:
+            with self.assertRaises(ValueError):
+                follow(source, target)
 
     def test_custom_keys_preserve_filenames_and_replace_default_trust(self):
         config = copy.deepcopy(CONFIG)

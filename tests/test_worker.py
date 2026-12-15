@@ -28,6 +28,37 @@ class WorkerTests(unittest.TestCase):
         self.assertIn('--keyring=/tmp/archive-keyring.gpg', args)
         self.assertIn('--nosource', args)
 
+    def test_apt_method_defaults_to_https_and_allows_explicit_http(self):
+        base = {'host': 'deb.debian.org', 'root': 'debian', 'suites': ['trixie'],
+                'components': ['main'], 'architectures': ['amd64']}
+        for method, expected in [(None, '--method=https'), ('https', '--method=https'),
+                                 ('http', '--method=http')]:
+            apt = dict(base, **({'method': method} if method else {}))
+            with patch.object(worker, 'run') as run:
+                worker.sync_apt({'apt': apt}, Path('/mirror/repository'))
+            args = run.call_args.args[0]
+            self.assertIn(expected, args)
+            self.assertIn('--check-gpg', args)
+        for method in ['ftp', 'rsync', 'HTTP']:
+            with patch.object(worker, 'run') as run, self.assertRaises(ValueError):
+                worker.sync_apt({'apt': dict(base, method=method)}, Path('/mirror/repository'))
+            run.assert_not_called()
+
+    def test_rpm_baseurl_scheme_must_match_method(self):
+        for rpm in [{'baseurl': 'http://example.com/repo/'},
+                    {'baseurl': 'https://example.com/repo/', 'method': 'http'},
+                    {'baseurl': 'http://example.com/repo/', 'method': 'ftp'}]:
+            config = {'rpm': dict(rpm, releasever='43', signingKeys='keys')}
+            with patch.object(worker, 'run') as run, self.assertRaises(ValueError):
+                worker.download_rpm(config, Path('/mirror/repository'))
+            run.assert_not_called()
+        config = {'rpm': {'baseurl': 'http://example.com/repo/', 'method': 'http',
+                          'releasever': '43', 'signingKeys': 'keys'}}
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(worker.Path, 'write_text') as write, patch.object(worker.Path, 'mkdir'), patch.object(worker.package_retention, 'current_references', return_value=set()), patch.object(worker, 'run'):
+                worker.download_rpm(config, Path(directory))
+            self.assertIn('baseurl=http://example.com/repo/\n', write.call_args_list[0].args[0])
+
     def test_upstream_failure_propagates(self):
         config = {'apt': {'host': 'deb.debian.org', 'root': 'debian',
                          'suites': ['trixie'], 'components': ['main'], 'architectures': ['amd64']}}

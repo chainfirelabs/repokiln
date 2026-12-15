@@ -1,5 +1,5 @@
 # Override the default repository list. Create the token Secret before installing.
-# Build and publish image 0.17.0, then override image.repository as appropriate.
+# Build and publish image 0.18.0, then override image.repository as appropriate.
 repositories:
   - name: debian-13
     type: apt

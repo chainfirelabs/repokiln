@@ -110,6 +110,12 @@ persistentVolumeClaim:
 {{- else -}}{{ $name }}{{- end -}}
 {{- end -}}
 
+{{/* Normalised URL prefix a repository is served under: "/" or "/segment[/...]". */}}
+{{- define "repokiln.ingressPath" -}}
+{{- $path := trimSuffix "/" (default "/" .path) -}}
+{{- if $path }}{{ $path }}{{ else }}/{{ end -}}
+{{- end -}}
+
 {{/* Public operational metadata only. Never include Secret contents or all values. */}}
 {{- define "repokiln.publicIngress" -}}
 {{- $annotations := default dict .annotations -}}

@@ -96,6 +96,8 @@ def register(app, settings, sessions, current):
                 ("tlsEnabled", "Ingress TLS"),
             ):
                 field(group, "ingress." + key, label, values.get(key))
+            if "path" in values:
+                field(group, "ingress.path", "Ingress path", values.get("path"))
 
         group = section(
             "jobs",
@@ -422,6 +424,14 @@ def register(app, settings, sessions, current):
                         ("source", "Source packages"),
                     ):
                         field(group, "apt." + key, label, apt.get(key))
+                for kind in ("apt", "rpm", "apk", "pacman"):
+                    if config.get(kind) and config.get("mode", "mirror") == "mirror":
+                        field(
+                            group,
+                            kind + ".method",
+                            "Upstream method",
+                            config[kind].get("method", "https"),
+                        )
                 if config.get("pacman"):
                     for key, label in (
                         ("baseurl", "Upstream URL"),

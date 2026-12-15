@@ -153,6 +153,104 @@ class ChartTests(unittest.TestCase):
         values['repositories'] *= 2
         self.render(values, success=False)
 
+    def test_upstream_method_requires_matching_url_scheme(self):
+        values = yaml.safe_load((CHART / 'examples/multiple-repositories.yaml').read_text())
+        values['repositories'] += [
+            yaml.safe_load((CHART / f'examples/{name}.yaml').read_text())['repositories'][0]
+            for name in ('alpine', 'archlinux')
+        ]
+        for repo in values['repositories']:
+            settings = repo[repo['type']]
+            settings['method'] = 'http'
+            if 'baseurl' in settings:
+                settings['baseurl'] = settings['baseurl'].replace('https://', 'http://', 1)
+        docs = self.render(values)
+        configs = [json.loads(d['data']['repository.json']) for d in docs
+                   if d['kind'] == 'ConfigMap' and 'repository.json' in d['data']]
+        self.assertEqual({c['type'] for c in configs}, {'apt', 'rpm', 'apk', 'pacman'})
+        self.assertTrue(all(c[c['type']]['method'] == 'http' for c in configs))
+
+        def apt_ftp(settings):
+            settings['method'] = 'ftp'
+
+        def implicit_http(settings):
+            # A plain HTTP base URL needs an explicit method: http.
+            settings.pop('method')
+
+        def https_with_http_method(settings):
+            settings['baseurl'] = settings['baseurl'].replace('http://', 'https://', 1)
+
+        for index, repo in enumerate(values['repositories']):
+            mutations = [apt_ftp] if repo['type'] == 'apt' else [implicit_http, https_with_http_method]
+            for mutate in mutations:
+                with self.subTest(repository=repo['name'], mutation=mutate.__name__):
+                    invalid = copy.deepcopy(values)
+                    mutate(invalid['repositories'][index][repo['type']])
+                    self.render(invalid, success=False)
+
+    def path_values(self):
+        values = yaml.safe_load((CHART / 'values.yaml').read_text())
+        values['webapp'].update(enabled=True, publicURL='https://repokiln.example.com',
+                                database={'existingSecret': 'db'})
+        debian = values['repositories'][0]
+        debian['name'] = 'debian'
+        debian['ingress'].update(host='mirror.example.com', path='/debian/')
+        security = copy.deepcopy(debian)
+        security['name'] = 'debian-security'
+        security['apt'].update(host='security.debian.org', root='debian-security', suites=['trixie-security'])
+        security['ingress']['path'] = '/debian-security'
+        values['repositories'].append(security)
+        return values
+
+    def test_ingress_path_defaults_to_root(self):
+        values = yaml.safe_load((CHART / 'values.yaml').read_text())
+        docs = self.render(values)
+        ingress = next(d for d in docs if d['kind'] == 'Ingress')
+        self.assertEqual(ingress['spec']['rules'][0]['http']['paths'][0]['path'], '/')
+        nginx = next(d for d in docs if d['kind'] == 'ConfigMap' and 'nginx.conf' in d['data'])['data']['nginx.conf']
+        self.assertIn('location / {', nginx)
+        self.assertNotIn('alias', nginx)
+        explicit = copy.deepcopy(values)
+        explicit['repositories'][0]['ingress']['path'] = '/'
+        def web(docs):
+            return next(d for d in docs if d['kind'] == 'Deployment' and d['metadata']['name'].endswith('-web'))
+        # An explicit "/" renders exactly as the default and does not restart web pods.
+        self.assertEqual(web(self.render(explicit))['spec']['template']['metadata']['annotations'],
+                         web(docs)['spec']['template']['metadata']['annotations'])
+
+    def test_ingress_path_serves_repositories_under_a_prefix(self):
+        docs = self.render(self.path_values())
+        paths = {d['metadata']['name']: d['spec']['rules'][0]['http']['paths'][0]['path']
+                 for d in docs if d['kind'] == 'Ingress' and d['metadata']['name'].startswith('test-debian')}
+        self.assertEqual(paths, {'test-debian': '/debian', 'test-debian-security': '/debian-security'})
+        nginx = next(d for d in docs if d['kind'] == 'ConfigMap' and d['metadata']['name'] == 'test-debian')['data']['nginx.conf']
+        self.assertRegex(nginx, r'location /debian/ \{\s+alias /mirror/repository/;')
+        self.assertIn('location = /debian { return 301 /debian/; }', nginx)
+        self.assertIn('location = /debian/healthz', nginx)
+        self.assertIn('location = /healthz', nginx)  # Kubelet probes stay at the root.
+        self.assertIn('location / { return 404; }', nginx)
+        catalog = next(d for d in docs if d['kind'] == 'ConfigMap' and 'repositories.json' in d['data'])
+        urls = {r['name']: (r['url'], r['ingress']['path'])
+                for r in json.loads(catalog['data']['repositories.json'])['repositories']}
+        self.assertEqual(urls['debian'], ('http://mirror.example.com/debian', '/debian'))
+        self.assertEqual(urls['debian-security'], ('http://mirror.example.com/debian-security', '/debian-security'))
+
+    def test_ingress_path_rejects_invalid_and_overlapping_routes(self):
+        for path in ['debian', '/../debian', '/debian//x', '/.hidden', '/debian?x', '/_internal']:
+            with self.subTest(path=path):
+                values = self.path_values()
+                values['repositories'][0]['ingress']['path'] = path
+                self.render(values, success=False)
+        for first, second in [('/debian', '/debian/'), ('/', '/debian'), ('/debian', '/debian/sub')]:
+            with self.subTest(first=first, second=second):
+                values = self.path_values()
+                values['repositories'][0]['ingress']['path'] = first
+                values['repositories'][1]['ingress']['path'] = second
+                self.render(values, success=False)
+        values = self.path_values()
+        values['repositories'][1]['ingress'].update(host='other.example.com', path='/debian')
+        self.render(values)  # The same path on different hosts does not overlap.
+
     def test_service_without_ingress_and_no_repositories(self):
         values = yaml.safe_load((CHART / 'values.yaml').read_text())
         values['repositories'][0]['ingress'] = {'enabled': False}

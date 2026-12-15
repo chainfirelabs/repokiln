@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "repokiln management API",
-    "version": "0.17.0"
+    "version": "0.18.0"
   },
   "paths": {
     "/auth/options": {

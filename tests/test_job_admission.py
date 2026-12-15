@@ -43,6 +43,7 @@ class JobAdmissionTests(unittest.TestCase):
         hosted.update(name='hosted-fixture', mode='hosted', publishing={'enabled':True,'signingSecret':'signer','intakeSecret':'intake'})
         hosted.pop('replication',None)
         hosted['storage']['subPath']='hosted-fixture'
+        hosted['ingress']['host']='hosted.example.com'  # Two repositories cannot both own / on one host.
         values['repositories'].append(hosted)
         cls.values=deepcopy(values)
         with tempfile.TemporaryDirectory() as directory:

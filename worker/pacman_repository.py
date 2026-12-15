@@ -10,7 +10,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import apk_repository
 import package_retention
@@ -41,17 +41,9 @@ def settings(config):
     for field in ("includeFiles", "requireDatabaseSignature"):
         if field in value and not isinstance(value[field], bool):
             raise ValueError("Invalid Pacman " + field)
+    apk_repository.method(value, "Pacman")
     if config.get("mode", "mirror") != "replica":
-        url = urlsplit(value.get("baseurl", ""))
-        if (
-            url.scheme != "https"
-            or not url.hostname
-            or url.username
-            or url.password
-            or url.query
-            or url.fragment
-        ):
-            raise ValueError("Pacman upstream must be HTTPS without URL credentials")
+        apk_repository.upstream_url(value, "Pacman")
     return value
 
 

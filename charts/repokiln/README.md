@@ -11,8 +11,8 @@ using ingress. The chart does not install an ingress controller or manage DNS.
 From the repository root:
 
 ```sh
-docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.17.0 ./worker
-docker push ghcr.io/chainfirelabs/repokiln:0.17.0
+docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.18.0 ./worker
+docker push ghcr.io/chainfirelabs/repokiln:0.18.0
 cp charts/repokiln/values.yaml mirrors.yaml
 # Edit image, repository definitions, storage, and hostnames in mirrors.yaml.
 helm upgrade --install mirrors ./charts/repokiln \
@@ -145,12 +145,40 @@ packages. Stop writers and migrate the directory separately if needed.
 APT settings select host, root, suites, components, architectures, and optional
 sources. Empty `apt.signingKeys` uses Debian's archive keyring from the image.
 For Ubuntu/third-party APT repositories, supply ASCII-armored public signing keys.
-APT Release signatures are verified. RPM settings select an explicit HTTPS
+APT Release signatures are verified. RPM settings select an explicit
 `baseurl`, `releasever`, and trusted ASCII-armored package signing keys. RPM uses
 DNF repokiln with upstream metadata and checks downloaded RPM signatures against
 an isolated trust database. It does not authenticate RPM repository metadata;
 HTTPS and upstream trust are still required. RPM package/architecture filtering
 is intentionally omitted to preserve consistency with upstream metadata.
+
+### Upstream transport (`method`)
+
+Every mirror type downloads from upstream over HTTPS by default. Set `method: http`
+in the type's settings block to use plain HTTP instead, for example for a local
+mirror without TLS or a caching proxy that only intercepts HTTP:
+
+```yaml
+apt:
+  method: http        # https (default) or http; passed to debmirror --method
+  host: deb.debian.org
+  root: debian
+rpm:                  # The same applies to apk and pacman.
+  method: http
+  baseurl: http://mirror.example.com/fedora/linux/releases/43/Everything/x86_64/os/
+```
+
+For `rpm`, `apk` and `pacman`, the `baseurl` scheme must match `method`: an
+`http://` base URL is rejected unless `method: http` is set, and `method: http`
+rejects an `https://` base URL. APK and pacman downloads never follow a redirect
+from HTTPS to HTTP; downloads over HTTP may be redirected to HTTPS.
+
+Plain HTTP removes transport confidentiality and authenticity. Package
+signatures are still verified for every type, and APT Release signatures are
+always checked, so tampered packages are rejected. Metadata that upstream does
+not sign (RPM metadata without `metadataGpgcheck: true`, unsigned pacman
+databases) is then authenticated by nothing, and an on-path attacker can withhold
+updates or replay older metadata. Use HTTP only on networks you trust.
 
 Edit your values file and run `helm upgrade --install` again to add/remove mirrors
 or update settings. Alternatively edit `<release>-<repository>` ConfigMap's
@@ -375,20 +403,49 @@ block to the top-level `proxy` key when upgrading.
 
 ## URLs and client configuration
 
-Set `ingress.enabled: true`, an ingress class, and a unique `host` per repo.
-Point DNS at your ingress controller. Optionally specify annotations and `tls`
-with existing TLS Secret names. With ingress disabled, use the ClusterIP Service
-or port forwarding. No authentication is configured; use ingress authentication
+Set `ingress.enabled: true`, an ingress class, and a `host` per repo. Point DNS
+at your ingress controller. Optionally specify annotations and `tls` with
+existing TLS Secret names. With ingress disabled, use the ClusterIP Service or
+port forwarding. No authentication is configured; use ingress authentication
 or network controls if needed.
 
-HTTP root is the repository root; there is no additional `/debian` prefix:
+By default the repository is served at the root of its host; there is no
+additional `/debian` prefix:
 
 ```text
 deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://debian.example.com trixie main
 ```
 
-Use `http://` unless you configured TLS. The example security mirror is a separate
-URL. RPM clients use `baseurl=https://fedora.example.com/` and retain appropriate
+Set `ingress.path` to serve a repository under a prefix instead. Repositories
+with different paths can share one host, as on `deb.debian.org`:
+
+```yaml
+repositories:
+  - name: debian
+    apt: {host: deb.debian.org, root: debian,
+          suites: [bookworm, bookworm-updates, trixie, trixie-updates, trixie-backports], ...}
+    ingress: {enabled: true, host: debian.example.com, path: /debian}
+  - name: debian-security
+    apt: {host: security.debian.org, root: debian-security,
+          suites: [bookworm-security, trixie-security], ...}
+    ingress: {enabled: true, host: debian.example.com, path: /debian-security}
+```
+
+```text
+deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://debian.example.com/debian trixie trixie-updates trixie-backports main
+deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://debian.example.com/debian-security trixie-security main
+```
+
+`path` is `/` (the default) or one or more segments such as `/debian` or
+`/mirrors/debian`; a trailing slash is ignored. Segments start with a letter or
+digit and may contain letters, digits, `.`, `_` and `-`. Paths on the same host
+must not overlap: `/` claims the whole host, and `/debian` conflicts with
+`/debian/sub` but not with `/debian-security`. Requests outside the prefix get
+404, and `<path>/healthz` answers the management application's endpoint check.
+Changing the path of an existing repository moves its URL: update clients at the
+same time.
+
+Use `http://` unless you configured TLS. RPM clients use `baseurl=https://fedora.example.com/` and retain appropriate
 package signing-key verification settings.
 
 Syncs update files in place. They are not atomic snapshots: a first sync, failed
@@ -668,8 +725,8 @@ trust, or provide a verified armored public key set with `pacman.signingKeys`;
 custom keys replace bundled trust. No private keys are needed for mirroring.
 
 Official upstream databases currently do not publish signatures. HTTPS transport
-is required for upstream downloads; database signatures are verified whenever
-present. `requireDatabaseSignature: true` additionally rejects missing database
+is the default for upstream downloads (see `method` above); database signatures
+are verified whenever present. `requireDatabaseSignature: true` additionally rejects missing database
 signatures, for upstreams that support signing. Optional database signatures mean
 database metadata itself is not cryptographically authenticated when unsigned;
 package authentication remains mandatory. Validation reports distinguish package

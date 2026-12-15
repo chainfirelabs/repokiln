@@ -30,9 +30,12 @@ data:
     {{- if or $repo.ingress.tls (eq (index (default dict $repo.ingress.annotations) "traefik.ingress.kubernetes.io/router.tls") "true") }}{{ $scheme = "https" }}{{ end }}
     {{- $url = printf "%s://%s" $scheme $repo.ingress.host }}
     {{- end }}
+    {{- $path := include "repokiln.ingressPath" (default dict $repo.ingress) }}
+    {{- if ne $path "/" }}{{ $url = printf "%s%s" $url $path }}{{ end }}
     {{- $manual := and (ne (default "mirror" $repo.mode) "replica") $repo.trigger $repo.trigger.enabled }}
     {{- $entry := dict "id" $id "name" $repo.name "category" (default "" $repo.category) "type" $repo.type "cronJob" (include "repokiln.name" $ctx) "url" $url "schedule" (default "" $repo.schedule) "timeZone" (default "Etc/UTC" $repo.timeZone) "suspend" (or (eq (default "mirror" $repo.mode) "replica") (eq (default "mirror" $repo.mode) "hosted") (default false $repo.suspend)) "manualTriggerEnabled" (default false $manual) "storage" $storage "retention" (default dict $repo.retention) "configHash" (include "repokiln.configHash" $ctx) "chartVersion" $.Chart.Version "workerImage" (printf "%s:%s" $.Values.image.repository $.Values.image.tag) "staleAfterHours" (default 24 $repo.staleAfterHours) }}
     {{- $_ := set $entry "ingress" (include "repokiln.publicIngress" $repo.ingress | fromJson) }}
+    {{- $_ := set $entry.ingress "path" $path }}
     {{- $_ := set $entry "syncResources" (default dict $repo.syncResources) }}
     {{- $_ := set $entry "webResources" (default dict $repo.webResources) }}
     {{- $rp := default dict $repo.replication }}

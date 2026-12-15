@@ -213,11 +213,16 @@ class PacmanTests(unittest.TestCase):
             ("baseurl", "http://example.com"),
             ("baseurl", "https://user:secret@example.com"),
             ("includeFiles", "true"),
+            ("method", "ftp"),
+            ("method", "http"),  # Explicit HTTP still requires an http:// URL.
         ]:
             config = deepcopy(self.config)
             config["pacman"][key] = value
             with self.assertRaises(ValueError):
                 pacman.settings(config)
+        config = deepcopy(self.config)
+        config["pacman"].update(method="http", baseurl="http://example.com/arch")
+        self.assertEqual(pacman.settings(config)["method"], "http")
         with (
             patch.object(pacman, "sync", side_effect=ValueError("bad signature")),
             patch.object(retention, "cleanup") as cleanup,
