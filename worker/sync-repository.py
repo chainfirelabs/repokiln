@@ -147,6 +147,7 @@ def sync_apt(config, target):
         "--section=" + ",".join(apt["components"]),
         "--arch=" + ",".join(apt["architectures"]),
         "--source" if apt.get("source", False) else "--nosource",
+        "--diff=" + apt.get("diff", "use"),
         "--rsync-extra=none",
         "--ignore=^dists/.*/by-hash/",
         "--check-gpg",

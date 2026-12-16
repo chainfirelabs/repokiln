@@ -48,8 +48,8 @@ configuration revisions and application state. NGINX serves packages independent
 Build and publish images through your usual release workflow before installation:
 
 ```sh
-docker build -t ghcr.io/chainfirelabs/repokiln:0.18.1 ./worker
-docker build -t ghcr.io/chainfirelabs/repokiln/webapp:0.18.1 ./webapp
+docker build -t ghcr.io/chainfirelabs/repokiln:0.18.3 ./worker
+docker build -t ghcr.io/chainfirelabs/repokiln/webapp:0.18.3 ./webapp
 ```
 
 Use [examples/values.yaml](examples/values.yaml) alongside repository values.

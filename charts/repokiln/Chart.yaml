@@ -1,8 +1,8 @@
 apiVersion: v2
 name: repokiln
 description: Per-repository sync CronJobs and read-only HTTP mirrors
-version: 0.18.1
-appVersion: "0.18.1"
+version: 0.18.3
+appVersion: "0.18.3"
 type: application
 kubeVersion: ">=1.27.0-0"
 home: https://github.com/chainfirelabs/repokiln

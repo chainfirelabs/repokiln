@@ -55,6 +55,15 @@ type User = components["schemas"]["IdentityView"];
 type Chunk = { id: number; attempt_id: string; content: string };
 const brandLogo = new URL("./assets/logo-banner.png", import.meta.url).href;
 const label = (value: string) => value.replaceAll("_", " ");
+// Suspended mirrors only sync on demand, so their cron string is not shown.
+function scheduleText(
+  config: Repo["config"],
+  format: (schedule: string, timeZone: string) => string,
+) {
+  if ((config.mode ?? "mirror") === "mirror" && config.suspend)
+    return config.manualTriggerEnabled ? "Manual only" : "Suspended";
+  return config.schedule ? format(config.schedule, config.timeZone) : "";
+}
 function Badge({ state }: { state: string }) {
   return <span className={`badge ${state}`}>{label(state)}</span>;
 }
@@ -660,9 +669,11 @@ function App() {
                           </dl>
                           <footer>
                             <span>
-                              {repo.config.schedule
-                                ? `${repo.config.schedule} · ${repo.config.timeZone}`
-                                : ""}
+                              {scheduleText(
+                                repo.config,
+                                (schedule, timeZone) =>
+                                  `${schedule} · ${timeZone}`,
+                              )}
                             </span>
                             <span>View mirror →</span>
                           </footer>
@@ -784,9 +795,10 @@ function App() {
                   <div>
                     <dt>Schedule</dt>
                     <dd>
-                      {detail.config.schedule
-                        ? `${detail.config.schedule} (${detail.config.timeZone})`
-                        : ""}
+                      {scheduleText(
+                        detail.config,
+                        (schedule, timeZone) => `${schedule} (${timeZone})`,
+                      )}
                     </dd>
                   </div>
                   <div>

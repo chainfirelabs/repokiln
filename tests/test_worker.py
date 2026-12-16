@@ -44,6 +44,16 @@ class WorkerTests(unittest.TestCase):
                 worker.sync_apt({'apt': dict(base, method=method)}, Path('/mirror/repository'))
             run.assert_not_called()
 
+    def test_apt_diff_defaults_to_use_and_passes_explicit_mode(self):
+        base = {'host': 'deb.debian.org', 'root': 'debian', 'suites': ['trixie'],
+                'components': ['main'], 'architectures': ['amd64']}
+        for diff, expected in [(None, '--diff=use'), ('mirror', '--diff=mirror'),
+                               ('none', '--diff=none')]:
+            apt = dict(base, **({'diff': diff} if diff else {}))
+            with patch.object(worker, 'run') as run:
+                worker.sync_apt({'apt': apt}, Path('/mirror/repository'))
+            self.assertIn(expected, run.call_args.args[0])
+
     def test_rpm_baseurl_scheme_must_match_method(self):
         for rpm in [{'baseurl': 'http://example.com/repo/'},
                     {'baseurl': 'https://example.com/repo/', 'method': 'http'},

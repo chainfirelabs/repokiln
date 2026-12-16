@@ -48,6 +48,31 @@ class ChartTests(unittest.TestCase):
             values['repositories'][0]['retention']['days'] = days
             self.render(values, success=False)
 
+    def test_suspended_mirror_schedule_is_optional(self):
+        values = yaml.safe_load((CHART / 'values.yaml').read_text())
+        repo = values['repositories'][0]
+        repo.pop('schedule')
+        self.render(values, success=False)
+        repo['suspend'] = False
+        self.render(values, success=False)
+        repo['suspend'] = True
+        docs = self.render(values)
+        cron = next(d for d in docs if d['kind'] == 'CronJob')['spec']
+        self.assertTrue(cron['suspend'])
+        self.assertEqual(cron['schedule'], '0 0 1 1 *')
+        config = next(d for d in docs if d['kind'] == 'ConfigMap')
+        self.assertNotIn('schedule', json.loads(config['data']['repository.json']))
+
+    def test_apt_diff_reaches_worker_config_and_is_validated(self):
+        values = yaml.safe_load((CHART / 'values.yaml').read_text())
+        values['repositories'][0]['apt']['diff'] = 'mirror'
+        docs = self.render(values)
+        config = next(d for d in docs if d['kind'] == 'ConfigMap')
+        self.assertEqual(json.loads(config['data']['repository.json'])['apt']['diff'], 'mirror')
+        for diff in ('keep', True, ''):
+            values['repositories'][0]['apt']['diff'] = diff
+            self.render(values, success=False)
+
     def test_shared_storage_subdirectory_creation_and_isolation(self):
         values = yaml.safe_load((CHART / 'values.yaml').read_text())
         values['repositories'][0]['storage']['subPath'] = 'debian-13'

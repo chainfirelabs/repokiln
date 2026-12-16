@@ -11,8 +11,8 @@ using ingress. The chart does not install an ingress controller or manage DNS.
 From the repository root:
 
 ```sh
-docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.18.1 ./worker
-docker push ghcr.io/chainfirelabs/repokiln:0.18.1
+docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.18.3 ./worker
+docker push ghcr.io/chainfirelabs/repokiln:0.18.3
 cp charts/repokiln/values.yaml mirrors.yaml
 # Edit image, repository definitions, storage, and hostnames in mirrors.yaml.
 helm upgrade --install mirrors ./charts/repokiln \
@@ -180,6 +180,30 @@ not sign (RPM metadata without `metadataGpgcheck: true`, unsigned pacman
 databases) is then authenticated by nothing, and an on-path attacker can withhold
 updates or replay older metadata. Use HTTP only on networks you trust.
 
+### APT index diffs (`apt.diff`)
+
+`apt.diff` is passed to debmirror `--diff` and controls `Packages.diff/Index`
+(pdiff) files:
+
+- `use` (default): download pdiffs to update local indexes, but do not keep them.
+  The unchanged upstream `Release` still lists them, so requests return 404.
+  APT clients fall back to full indexes; another debmirror treats it as an error.
+- `mirror`: also keep the pdiff files, so the mirror holds everything its `Release`
+  lists. Set this on a repository that other mirrors sync from. APT clients are
+  unaffected and may download smaller index updates.
+- `none`: ignore pdiffs and always download full indexes. Set this on a mirror
+  whose upstream does not publish the pdiffs its `Release` lists.
+
+```yaml
+repositories:
+  - name: debian-unstable        # Syncs from the internet; others chain from it.
+    apt: {host: deb.debian.org, root: debian, diff: mirror, ...}
+    ingress: {enabled: true, host: mirrors.example.com, path: /debian-unstable}
+  - name: debian-stable          # Syncs from debian-unstable on demand.
+    suspend: true
+    apt: {method: http, host: mirrors.example.com, root: debian-unstable, ...}
+```
+
 Edit your values file and run `helm upgrade --install` again to add/remove mirrors
 or update settings. Alternatively edit `<release>-<repository>` ConfigMap's
 `repository.json`; new Jobs read it at startup. Helm upgrades overwrite direct
@@ -278,7 +302,9 @@ Tokens must have at least 16 characters without newlines. The trigger Deployment
 reads the token from the Secret at startup; restart it after rotating the token.
 Keep `suspend: false` for both scheduled and on-demand syncs, or set the
 repository's `suspend: true` for API-only scheduling. This suspends the CronJob,
-not the trigger API. Set `trigger.enabled: false` to remove the listener and its
+not the trigger API. `schedule` is optional while `suspend: true`; the dashboard
+shows suspended mirrors as "Manual only" when `trigger.enabled` is set and
+"Suspended" otherwise, instead of their cron schedule. Set `trigger.enabled: false` to remove the listener and its
 RBAC resources. Already-created Jobs continue independently.
 
 The API uses the same image with `--serve-trigger`, but does not sync packages

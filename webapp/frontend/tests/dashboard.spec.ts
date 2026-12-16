@@ -918,3 +918,38 @@ test("Pacman mirrors show their format and retain manual sync controls", async (
     details.getByRole("link", { name: "Open package mirror ↗" }),
   ).toHaveAttribute("href", "https://archlinux.example.com");
 });
+
+for (const [manualTriggerEnabled, text] of [
+  [true, "Manual only"],
+  [false, "Suspended"],
+] as const) {
+  test(`suspended mirrors show ${text} instead of their cron schedule`, async ({
+    page,
+  }) => {
+    await routes(page);
+    const suspended = {
+      ...repository,
+      config: { ...repository.config, suspend: true, manualTriggerEnabled },
+    };
+    await page.route(
+      (url) => url.pathname === "/api/v1/repositories",
+      (route) =>
+        route.fulfill({ json: { items: [suspended], next_cursor: null } }),
+    );
+    await page.route("**/api/v1/repositories/repo-1", (route) =>
+      route.fulfill({ json: suspended }),
+    );
+    await page.goto("/");
+    const card = page.getByRole("button").filter({
+      has: page.getByRole("heading", { name: "debian-13", exact: true }),
+    });
+    await expect(card.locator("footer")).toContainText(text);
+    await expect(card).not.toContainText("0 */6 * * *");
+    await card.click();
+    const schedule = page
+      .getByRole("dialog", { name: "Repository details" })
+      .locator(".details div")
+      .filter({ hasText: "Schedule" });
+    await expect(schedule.locator("dd")).toHaveText(text);
+  });
+}

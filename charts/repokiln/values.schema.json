@@ -120,6 +120,13 @@
               "source": {
                 "type": "boolean"
               },
+              "diff": {
+                "enum": [
+                  "use",
+                  "mirror",
+                  "none"
+                ]
+              },
               "signingKeys": {
                 "type": "string"
               }
@@ -977,9 +984,23 @@
                 }
               },
               "else": {
-                "required": [
-                  "schedule"
-                ],
+                "if": {
+                  "not": {
+                    "properties": {
+                      "suspend": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "suspend"
+                    ]
+                  }
+                },
+                "then": {
+                  "required": [
+                    "schedule"
+                  ]
+                },
                 "properties": {
                   "apt": {
                     "required": [
