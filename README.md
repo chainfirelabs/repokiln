@@ -16,7 +16,8 @@ Jobs on demand; enable it per repository with `trigger.enabled`. Kubernetes
 handles scheduling and retries. APT repositories use
 `debmirror`; RPM repositories download only new packages, checked against upstream
 checksums and package signatures before publication; an interrupted RPM sync
-keeps and resumes its downloads.
+keeps and resumes its downloads, and packages hit by passing upstream errors are
+tried again later in the sync.
 Arch Linux/Pacman mirrors verify package checksums, identities and OpenPGP signatures;
 see the [Arch Helm example](charts/repokiln/examples/archlinux.yaml).
 Alpine APK mirrors use native signed-index/package verification; see the
@@ -66,10 +67,10 @@ upgrades. Publish a new worker tag after each rebuild and update Helm values.
 ## Install
 
 ```sh
-docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.20.1 ./worker
-docker push ghcr.io/chainfirelabs/repokiln:0.20.1
-docker build --pull -t ghcr.io/chainfirelabs/repokiln/webapp:0.20.1 ./webapp
-docker push ghcr.io/chainfirelabs/repokiln/webapp:0.20.1
+docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.20.2 ./worker
+docker push ghcr.io/chainfirelabs/repokiln:0.20.2
+docker build --pull -t ghcr.io/chainfirelabs/repokiln/webapp:0.20.2 ./webapp
+docker push ghcr.io/chainfirelabs/repokiln/webapp:0.20.2
 cp charts/repokiln/values.yaml mirrors.yaml
 # Edit the image reference, repositories, storage and ingress hostnames.
 helm upgrade --install mirrors ./charts/repokiln \
@@ -193,9 +194,9 @@ Current publication targets:
 
 | Artifact | GHCR reference | Version source |
 | --- | --- | --- |
-| Worker | `ghcr.io/chainfirelabs/repokiln:0.20.1` | Chart `appVersion` and default worker image tag |
-| Webapp | `ghcr.io/chainfirelabs/repokiln/webapp:0.20.1` | Frontend package/lockfile, OpenAPI version and default webapp image |
-| Helm chart | `oci://ghcr.io/chainfirelabs/repokiln/charts/repokiln:0.20.1` | Chart `version` |
+| Worker | `ghcr.io/chainfirelabs/repokiln:0.20.2` | Chart `appVersion` and default worker image tag |
+| Webapp | `ghcr.io/chainfirelabs/repokiln/webapp:0.20.2` | Frontend package/lockfile, OpenAPI version and default webapp image |
+| Helm chart | `oci://ghcr.io/chainfirelabs/repokiln/charts/repokiln:0.20.2` | Chart `version` |
 
 Images also receive `sha-<full GitHub commit SHA>` tags. The workflow validates
 the version sources before publishing; a `v*` Git tag must match the chart
@@ -222,5 +223,5 @@ After the first successful publication:
 
 ```sh
 helm upgrade --install repokiln oci://ghcr.io/chainfirelabs/repokiln/charts/repokiln \
-  --version 0.20.1 --namespace repokiln --create-namespace -f mirrors.yaml
+  --version 0.20.2 --namespace repokiln --create-namespace -f mirrors.yaml
 ```

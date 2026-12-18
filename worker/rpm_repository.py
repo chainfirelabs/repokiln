@@ -18,6 +18,13 @@ removes packages while a long sync runs (an updates repository can churn faster
 than a first sync finishes), the sync re-reads upstream metadata and continues
 with the new package list. Cached files carry no trust of their own: every one is
 checksum-verified before use and signature-checked before publication.
+
+Upstream errors that pass (HTTP 5xx, 429, timeouts, dropped connections) do not
+end a sync: a package that still fails after its own retries is set aside while
+the others download, then retried after a pause, twice. Only packages that keep
+failing fail the sync, and their finished neighbours stay in the cache. Metadata
+that cannot be read (a redirector error, or a mirror caught mid-update serving a
+repomd.xml whose files are not there yet) is read again after a pause.
 """
 
 import hashlib
@@ -27,6 +34,7 @@ import math
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import tempfile
 import time
@@ -52,10 +60,54 @@ FULL_VERIFY_DAYS = 30
 STATE_NAME = ".rpm-verified.json"
 CACHE_NAME = ".rpm-downloads"
 METADATA_ROUNDS = 3
+ROUND_DELAY = 60  # Seconds before metadata is read again.
+DEFERRED_DELAYS = (60, 300)  # Pauses before each later try of failing packages.
+MAX_RETRY_AFTER = 120
+RETRY_STATUSES = {408, 416, 425, 429}
 
 
 class Gone(Exception):
     """Upstream no longer serves a package listed in the metadata being synced."""
+
+
+class Incomplete(ValueError):
+    """A download stopped early; what arrived is kept for resume."""
+
+
+class RoundRetry(Exception):
+    """This pass cannot finish against the metadata it read; read it again."""
+
+
+def missing(error):
+    if isinstance(error, HTTPError):
+        return error.code in (404, 410)
+    return isinstance(error, URLError) and isinstance(error.reason, FileNotFoundError)
+
+
+def transient(error):
+    """Whether an error is upstream trouble that may pass, worth trying again later.
+
+    Certificate failures, unsafe redirects, oversized or mismatching files and
+    local errors (a full disk) are not: they fail the sync at once.
+    """
+    if isinstance(error, HTTPError):
+        return error.code in RETRY_STATUSES or 500 <= error.code < 600
+    if isinstance(error, URLError):
+        return not isinstance(
+            error.reason, (FileNotFoundError, ssl.SSLCertVerificationError)
+        )
+    return isinstance(
+        error, (Incomplete, TimeoutError, ConnectionError, http.client.HTTPException)
+    )
+
+
+def retry_delay(attempt, error):
+    """Seconds to wait: the server's Retry-After when it gives one, else backoff."""
+    if isinstance(error, HTTPError) and error.headers is not None:
+        value = error.headers.get("Retry-After", "").strip()
+        if value.isdigit():
+            return min(int(value), MAX_RETRY_AFTER)
+    return 2**attempt
 
 
 def digest(path):
@@ -99,7 +151,7 @@ def fetch(url, destination, limit, expected=None):
             if attempt == ATTEMPTS:
                 raise
             print(f"Retrying {url} ({attempt}/{ATTEMPTS - 1}): {error}", flush=True)
-            time.sleep(2**attempt)
+            time.sleep(retry_delay(attempt, error))
 
 
 def download_package(url, path, size):
@@ -166,11 +218,11 @@ def download_package(url, path, size):
                 output.flush()
                 os.fsync(output.fileno())
             if interrupted is not None:
-                raise ValueError(
+                raise Incomplete(
                     f"Interrupted RPM download (kept for resume): {interrupted!r}"
                 )
             if total != size:
-                raise ValueError(
+                raise Incomplete(
                     f"Truncated RPM download ({total} of {size} bytes; kept for resume)"
                 )
     os.replace(part, path)
@@ -191,11 +243,11 @@ def fetch_package(rpm, cache, name, expected, size):
                 return False
             path.unlink()
             raise ValueError("RPM package checksum mismatch: " + name)
-        except (Gone, OSError, ValueError) as error:
+        except (Gone, OSError, ValueError, http.client.HTTPException) as error:
             if attempt == ATTEMPTS:
                 raise
             print(f"Retrying {url} ({attempt}/{ATTEMPTS - 1}): {error}", flush=True)
-            time.sleep(2**attempt)
+            time.sleep(retry_delay(attempt, error))
 
 
 def download_cache(target):
@@ -467,27 +519,32 @@ def sync(config, target, event, run, now=None):
     cache = download_cache(target)
     adopt_stale_staging(target, cache)
     for metadata_round in range(1, METADATA_ROUNDS + 1):
-        references = sync_round(
-            rpm, target, cache, state_path, keys, retain, now, event, run
-        )
-        if references is not None:
-            # Everything still cached is published (a second link) or obsolete.
-            shutil.rmtree(cache)
-            return references
-        if metadata_round < METADATA_ROUNDS:
-            print(
-                "Re-reading upstream metadata"
-                f" ({metadata_round}/{METADATA_ROUNDS - 1})",
-                flush=True,
+        try:
+            references = sync_round(
+                rpm, target, cache, state_path, keys, retain, now, event, run
             )
+        except RoundRetry as retry:
+            reason = str(retry)
+            print(reason, flush=True)
+            if metadata_round < METADATA_ROUNDS:
+                print(
+                    f"Re-reading upstream metadata in {ROUND_DELAY}s"
+                    f" ({metadata_round}/{METADATA_ROUNDS - 1})",
+                    flush=True,
+                )
+                time.sleep(ROUND_DELAY)
+            continue
+        # Everything still cached is published (a second link) or obsolete.
+        shutil.rmtree(cache)
+        return references
     raise ValueError(
-        "Upstream kept removing packages during the sync; downloads are kept"
-        " for the next attempt"
+        f"Upstream metadata did not settle after {METADATA_ROUNDS} reads ({reason});"
+        " downloads are kept for the next attempt"
     )
 
 
 def sync_round(rpm, target, cache, state_path, keys, retain, now, event, run):
-    """One pass over current upstream metadata; None if packages vanished upstream."""
+    """One pass over current upstream metadata; RoundRetry if it needs a re-read."""
     # Staging shares the volume so promotion uses atomic same-filesystem renames.
     with (
         tempfile.TemporaryDirectory(
@@ -498,7 +555,12 @@ def sync_round(rpm, target, cache, state_path, keys, retain, now, event, run):
         stage = Path(temporary) / "repository"
         stage.mkdir()
         event("metadata")
-        fetch_metadata(rpm, stage)
+        try:
+            fetch_metadata(rpm, stage)
+        except (OSError, http.client.HTTPException) as error:
+            if not (transient(error) or missing(error)):
+                raise
+            raise RoundRetry(f"Could not read upstream metadata: {error}") from error
         packages = upstream_packages(stage)
         records, verified_at, reason = load_state(
             state_path, keys, rpm.get("fullVerifyDays", FULL_VERIFY_DAYS), now
@@ -514,7 +576,7 @@ def sync_round(rpm, target, cache, state_path, keys, retain, now, event, run):
 
         if download:
             event("packages")
-            gone, cached = [], []
+            gone, cached, deferred = [], [], {}
 
             def one(name):
                 expected, size = packages[name]
@@ -523,25 +585,57 @@ def sync_round(rpm, target, cache, state_path, keys, retain, now, event, run):
                         cached.append(name)
                 except Gone:
                     gone.append(name)
+                except (OSError, ValueError, http.client.HTTPException) as error:
+                    if not transient(error):
+                        raise
+                    deferred[name] = error  # Tried again once the rest are done.
+
+            def vanished():
+                if gone:
+                    raise RoundRetry(
+                        f"{len(gone)} packages disappeared upstream during the sync,"
+                        f" for example {gone[0]}"
+                    )
 
             for number in parallel(one, download):
                 if number % 100 == 0 or number == len(download):
+                    notes = [f"{len(cached)} from the download cache"] if cached else []
+                    if deferred:
+                        notes.append(f"{len(deferred)} set aside after upstream errors")
                     print(
                         f"Downloaded {number}/{len(download)} packages"
-                        + (
-                            f" ({len(cached)} from the download cache)"
-                            if cached
-                            else ""
-                        ),
+                        + (f" ({', '.join(notes)})" if notes else ""),
                         flush=True,
                     )
-            if gone:
+            vanished()
+            for later, delay in enumerate(DEFERRED_DELAYS, 1):
+                if not deferred:
+                    break
+                name, error = next(iter(deferred.items()))
                 print(
-                    f"{len(gone)} packages disappeared upstream during the sync,"
-                    f" for example {gone[0]}",
+                    f"{len(deferred)} packages failed with upstream errors that may"
+                    f" pass, for example {name}: {error}; trying them again in"
+                    f" {delay}s ({later}/{len(DEFERRED_DELAYS)})",
                     flush=True,
                 )
-                return None
+                time.sleep(delay)
+                again = list(deferred)
+                deferred.clear()
+                for _ in parallel(one, again):
+                    pass
+                print(
+                    f"Downloaded {len(again) - len(deferred)}/{len(again)}"
+                    " set-aside packages",
+                    flush=True,
+                )
+                vanished()
+            if deferred:
+                name, error = next(iter(deferred.items()))
+                raise RuntimeError(
+                    f"{len(deferred)} packages kept failing with upstream errors"
+                    f" after {len(DEFERRED_DELAYS)} later tries, for example"
+                    f" {name}: {error}; downloads are kept for the next attempt"
+                )
 
         # Use an isolated writable RPM trust database; no container-root access or
         # modification of the image's RPM database is needed.

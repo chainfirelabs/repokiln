@@ -6,15 +6,24 @@ import socket
 import tempfile
 import threading
 import unittest
+from email.message import Message
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
+from urllib.error import HTTPError, URLError
 
 from test_worker import worker  # noqa: F401  (puts worker/ on sys.path)
 
 import apk_repository
 import rpm_repository
+
+
+def http_error(url, code, retry_after=None):
+    headers = Message()
+    if retry_after is not None:
+        headers["Retry-After"] = retry_after
+    return HTTPError(url, code, "upstream error", headers, None)
 
 
 class Upstream:
@@ -108,7 +117,7 @@ class RPMSyncTests(unittest.TestCase):
         }
         self.now = 1_000_000.0
         sleep = patch.object(rpm_repository.time, "sleep")
-        sleep.start()
+        self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
         self.addCleanup(self.tmp.cleanup)
 
@@ -472,6 +481,132 @@ class RPMSyncTests(unittest.TestCase):
             self.sync()
         self.assertFalse((self.target / "repodata/repomd.xml").exists())
 
+    # Upstream errors that may pass set a package aside instead of failing the sync.
+
+    def failing(self, name, errors):
+        """Make download_package raise errors(url) for name, counting each try."""
+        actual = rpm_repository.download_package
+        tries = []
+
+        def download(url, path, size):
+            if url.endswith(name):
+                tries.append(url)
+                error = errors(len(tries))
+                if error is not None:
+                    raise error
+            return actual(url, path, size)
+
+        return tries, patch.object(rpm_repository, "download_package", side_effect=download)
+
+    def two_packages(self):
+        self.upstream.add("Packages/a/a-1.rpm", b"package a")
+        self.upstream.add("Packages/b/b-1.rpm", b"package b")
+        self.upstream.publish()
+
+    def test_transient_errors_are_told_apart_from_lasting_ones(self):
+        url = "https://mirror.example/b.rpm"
+        for error in (
+            http_error(url, 500),
+            http_error(url, 503),
+            http_error(url, 429),
+            http_error(url, 408),
+            URLError(TimeoutError("timed out")),
+            URLError(ConnectionRefusedError()),
+            TimeoutError(),
+            ConnectionResetError(),
+            rpm_repository.http.client.IncompleteRead(b""),
+            rpm_repository.Incomplete("Truncated RPM download"),
+        ):
+            with self.subTest(error=error):
+                self.assertTrue(rpm_repository.transient(error))
+        for error in (
+            http_error(url, 403),
+            http_error(url, 404),
+            URLError(FileNotFoundError()),
+            URLError(rpm_repository.ssl.SSLCertVerificationError()),
+            OSError(28, "No space left on device"),
+            ValueError("RPM package checksum mismatch: b"),
+            ValueError("Oversized RPM download"),
+            ValueError("Unsafe APK upstream redirect"),
+        ):
+            with self.subTest(error=error):
+                self.assertFalse(rpm_repository.transient(error))
+
+    def test_package_failing_with_server_errors_is_tried_again_after_the_rest(self):
+        self.two_packages()
+        tries, failing = self.failing(
+            "b-1.rpm", lambda n: http_error("b", 500) if n <= rpm_repository.ATTEMPTS else None
+        )
+        with failing:
+            references = rpm_repository.sync(
+                self.config, self.target, lambda *a, **k: None, FakeRun(), now=self.now
+            )
+        self.assertEqual(len(tries), rpm_repository.ATTEMPTS + 1)
+        self.assertIn(call(rpm_repository.DEFERRED_DELAYS[0]), self.sleep.call_args_list)
+        self.assertEqual(references, {"Packages/a/a-1.rpm", "Packages/b/b-1.rpm"})
+        self.assertEqual((self.target / "Packages/b/b-1.rpm").read_bytes(), b"package b")
+
+    def test_package_that_keeps_failing_fails_the_sync_and_keeps_the_others(self):
+        self.two_packages()
+        tries, failing = self.failing("b-1.rpm", lambda n: http_error("b", 502))
+        with failing, self.assertRaisesRegex(RuntimeError, "kept failing.*b-1.rpm.*kept for the next"):
+            rpm_repository.sync(self.config, self.target, lambda *a, **k: None, FakeRun(), now=self.now)
+        self.assertEqual(len(tries), rpm_repository.ATTEMPTS * (1 + len(rpm_repository.DEFERRED_DELAYS)))
+        for delay in rpm_repository.DEFERRED_DELAYS:
+            self.assertIn(call(delay), self.sleep.call_args_list)
+        cache = self.mirror / rpm_repository.CACHE_NAME
+        self.assertEqual((cache / "Packages/a/a-1.rpm").read_bytes(), b"package a")
+        self.assertFalse((self.target / "repodata/repomd.xml").exists())
+        self.sync()
+        self.assertEqual(self.package_downloads(), ["b-1.rpm"])
+
+    def test_lasting_errors_fail_at_once_without_setting_packages_aside(self):
+        self.two_packages()
+        tries, failing = self.failing("b-1.rpm", lambda n: http_error("b", 403))
+        with failing, self.assertRaises(HTTPError):
+            rpm_repository.sync(self.config, self.target, lambda *a, **k: None, FakeRun(), now=self.now)
+        self.assertEqual(len(tries), rpm_repository.ATTEMPTS)
+        for delay in rpm_repository.DEFERRED_DELAYS:
+            self.assertNotIn(call(delay), self.sleep.call_args_list)
+
+    def test_retry_after_is_honoured_and_capped(self):
+        self.two_packages()
+        answers = {1: http_error("b", 503, "7"), 2: http_error("b", 503, "86400")}
+        _tries, failing = self.failing("b-1.rpm", answers.get)
+        with failing:
+            rpm_repository.sync(self.config, self.target, lambda *a, **k: None, FakeRun(), now=self.now)
+        self.assertIn(call(7), self.sleep.call_args_list)
+        self.assertIn(call(rpm_repository.MAX_RETRY_AFTER), self.sleep.call_args_list)
+
+    def test_unreadable_metadata_is_read_again_after_a_pause(self):
+        self.two_packages()
+        actual = apk_repository.download
+        tries = []
+
+        def download(url, destination, *args, **kwargs):
+            if url.endswith("repomd.xml"):
+                tries.append(url)
+                if len(tries) <= rpm_repository.ATTEMPTS:
+                    raise http_error(url, 500)
+            return actual(url, destination, *args, **kwargs)
+
+        with patch.object(apk_repository, "download", side_effect=download):
+            references = rpm_repository.sync(
+                self.config, self.target, lambda *a, **k: None, FakeRun(), now=self.now
+            )
+        self.assertEqual(len(tries), rpm_repository.ATTEMPTS + 1)
+        self.assertIn(call(rpm_repository.ROUND_DELAY), self.sleep.call_args_list)
+        self.assertEqual(references, {"Packages/a/a-1.rpm", "Packages/b/b-1.rpm"})
+
+    def test_metadata_that_stays_unreadable_fails_after_rereads(self):
+        self.two_packages()
+        with (
+            patch.object(apk_repository, "download", side_effect=http_error("repomd.xml", 500)),
+            self.assertRaisesRegex(ValueError, "did not settle.*HTTP Error 500"),
+        ):
+            rpm_repository.sync(self.config, self.target, lambda *a, **k: None, FakeRun(), now=self.now)
+        self.assertFalse((self.target / "repodata/repomd.xml").exists())
+
 
 class RangeHandler(BaseHTTPRequestHandler):
     """Serves files; can cut a response short or ignore Range, as mirrors do."""
@@ -480,6 +615,7 @@ class RangeHandler(BaseHTTPRequestHandler):
     requests = None  # Set per test.
     cut_first = False
     ignore_range = False
+    server_errors = 0  # Answer this many package requests with 500 first.
 
     def log_message(self, *args):
         pass
@@ -488,6 +624,11 @@ class RangeHandler(BaseHTTPRequestHandler):
         path = self.root / self.path.lstrip("/")
         if not path.is_file():
             self.send_error(404)
+            return
+        if self.path.endswith(".rpm") and type(self).server_errors:
+            type(self).server_errors -= 1
+            type(self).requests.append((self.path, "500"))
+            self.send_error(500)
             return
         data = path.read_bytes()
         rng = self.headers.get("Range")
@@ -527,6 +668,7 @@ class ResumeTests(unittest.TestCase):
         RangeHandler.requests = []
         RangeHandler.cut_first = True
         RangeHandler.ignore_range = False
+        RangeHandler.server_errors = 0
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
@@ -571,6 +713,14 @@ class ResumeTests(unittest.TestCase):
         rpm_repository.sync(self.config, self.target, lambda *a, **k: None, FakeRun(), now=1.0)
         ranges = [r[1] for r in self.package_requests()]
         self.assertEqual(ranges, ["bytes=1000-", None])
+        self.assertEqual((self.target / "Packages/a/a-1.rpm").read_bytes(), self.content)
+
+    def test_package_answered_with_server_errors_downloads_on_a_later_try(self):
+        RangeHandler.cut_first = False
+        RangeHandler.server_errors = rpm_repository.ATTEMPTS + 1
+        rpm_repository.sync(self.config, self.target, lambda *a, **k: None, FakeRun(), now=1.0)
+        answers = [r[1] for r in self.package_requests()]
+        self.assertEqual(answers, ["500"] * (rpm_repository.ATTEMPTS + 1) + [None])
         self.assertEqual((self.target / "Packages/a/a-1.rpm").read_bytes(), self.content)
 
 

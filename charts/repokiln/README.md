@@ -11,8 +11,8 @@ using ingress. The chart does not install an ingress controller or manage DNS.
 From the repository root:
 
 ```sh
-docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.20.1 ./worker
-docker push ghcr.io/chainfirelabs/repokiln:0.20.1
+docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.20.2 ./worker
+docker push ghcr.io/chainfirelabs/repokiln:0.20.2
 cp charts/repokiln/values.yaml mirrors.yaml
 # Edit image, repository definitions, storage, and hostnames in mirrors.yaml.
 helm upgrade --install mirrors ./charts/repokiln \
@@ -893,6 +893,20 @@ packages listed in the metadata being synced are no longer served, the sync read
 upstream metadata again and continues with the new package list, up to two times,
 keeping everything already downloaded. If packages keep disappearing it fails, and
 the next attempt starts from the cache.
+
+Upstream errors that may pass do not end a sync. Redirectors such as
+`download.fedoraproject.org` answer with HTTP 500 now and then, mostly while an
+update is being pushed. A package that still fails after its own four tries with
+an HTTP 5xx, 408, 416, 425 or 429 answer, a timeout, a refused or dropped
+connection or a cut-off download is set aside while the other packages download.
+The set-aside packages are tried again after 60 seconds and once more after
+5 minutes; the sync fails only if some still fail, with downloads kept in the
+cache. A `Retry-After` header in seconds is honoured, up to 2 minutes. Errors
+that will not pass by waiting fail the sync at once: other HTTP errors (such as
+403), certificate failures, unsafe redirects, oversized files, checksum
+mismatches and local errors such as a full disk. Upstream metadata that cannot be
+read (a server error, or a mirror caught mid-update whose `repomd.xml` names files
+it does not have yet) is read again after a minute, up to two times.
 
 Packages that are already published are not downloaded, copied or read again.
 After each successful sync the worker records, beside the repository, every
