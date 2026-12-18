@@ -248,9 +248,9 @@ class SecureRedirect(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download(url, destination, limit, expected=None):
+def download(url, destination, limit, expected=None, label="APK"):
     if destination.is_symlink():
-        raise ValueError("Unsafe APK destination")
+        raise ValueError("Unsafe " + label + " destination")
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -265,10 +265,10 @@ def download(url, destination, limit, expected=None):
             while chunk := response.read(1024 * 1024):
                 total += len(chunk)
                 if total > limit or (expected is not None and total > expected):
-                    raise ValueError("Oversized APK download")
+                    raise ValueError("Oversized " + label + " download")
                 output.write(chunk)
             if expected is not None and total != expected:
-                raise ValueError("Truncated APK download")
+                raise ValueError("Truncated " + label + " download")
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, destination)

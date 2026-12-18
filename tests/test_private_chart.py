@@ -85,6 +85,12 @@ class PrivateChartTests(unittest.TestCase):
         self.assertFalse(any(doc['kind']=='CronJob' for doc in docs))
         self.assertFalse(any(doc['metadata']['name'].endswith('-intake') for doc in docs))
 
+    def test_hosted_repositories_reject_package_filters(self):
+        for key in ('includePackages', 'excludePackages'):
+            values=self.values();repo=values['repositories'][0];repo['mode']='hosted';repo['publishing']={'enabled':False}
+            repo['apt'][key]=['vault']
+            self.render(values,success=False)
+
     def test_spool_readers_are_read_only_and_cleanup_is_scoped(self):
         values=self.enabled();values['webapp'].setdefault('logSpool',{})['enabled']=True
         values['repositories'][0]['logSpool']={'existingSecret':'spool-reader'}

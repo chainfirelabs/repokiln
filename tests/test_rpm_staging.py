@@ -4,28 +4,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rpm_repository import promote
-from test_worker import worker
 
 
 class RPMStagingTests(unittest.TestCase):
-    def test_failed_verification_never_changes_served_files(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            target = Path(tmp) / "repository"
-            target.mkdir()
-            (target / "old.rpm").write_bytes(b"old verified package")
-
-            def download(config, stage):
-                self.assertNotEqual(stage, target)
-                (stage / "new.rpm").write_bytes(b"unsigned")
-                self.assertFalse((target / "new.rpm").exists())
-                raise RuntimeError("invalid signature")
-
-            with patch.object(worker, "download_rpm", side_effect=download):
-                with self.assertRaises(RuntimeError):
-                    worker.sync_rpm({"type": "rpm"}, target)
-            self.assertEqual((target / "old.rpm").read_bytes(), b"old verified package")
-            self.assertFalse((target / "new.rpm").exists())
-
     def test_verified_packages_precede_metadata_and_reused_urls_cannot_change(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

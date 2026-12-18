@@ -141,11 +141,91 @@ def verify_index(path, algorithm, digest, size=None):
         raise RetentionError("Index checksum/size mismatch; cleanup refused")
 
 
+# Package-name patterns are handed to debmirror (Perl) and evaluated here
+# (Python), so allow only syntax both read the same way: no (?...) groups,
+# no whitespace, no character escapes beyond a backslash before punctuation.
+PACKAGE_PATTERN = re.compile(r"(?:[A-Za-z0-9.+_*?|()\[\]{},^$-]|\\[.+*?|()\[\]{}^$-])+")
+
+
+class AptFilter:
+    """apt.includePackages / apt.excludePackages, matched as debmirror does.
+
+    A binary package is selected when its Package name matches the filter. With
+    sources mirrored, a source package is selected when any binary it builds was
+    selected, so every binary index must be read before any Sources index.
+    """
+
+    def __init__(self, apt):
+        include = self.patterns(apt, "includePackages")
+        exclude = self.patterns(apt, "excludePackages")
+        self.include = self.exclude = None
+        if include:
+            # debmirror takes one --include-field per field and ignores
+            # --exclude-field once one is set, so fold excludes into it.
+            self.include = (
+                "^"
+                + ("(?!(?:" + "|".join(exclude) + ")$)" if exclude else "")
+                + "(?:"
+                + "|".join(include)
+                + ")$"
+            )
+        elif exclude:
+            self.exclude = "^(?:" + "|".join(exclude) + ")$"
+        self.active = bool(self.include or self.exclude)
+        self.binaries = set()
+
+    @staticmethod
+    def patterns(apt, key):
+        values = apt.get(key, [])
+        if not isinstance(values, list):
+            raise RetentionError(f"apt.{key} must be a list of package-name patterns")
+        for value in values:
+            if (
+                not isinstance(value, str)
+                or len(value) > 200
+                or not PACKAGE_PATTERN.fullmatch(value)
+                or "(?" in value
+            ):
+                raise RetentionError(f"Invalid apt.{key} pattern: {value!r}")
+            try:
+                re.compile(value)
+            except re.error as error:
+                raise RetentionError(
+                    f"Invalid apt.{key} pattern {value!r}: {error}"
+                ) from None
+        return values
+
+    def debmirror_args(self):
+        if self.include:
+            return ["--include-field=Package=" + self.include]
+        if self.exclude:
+            return ["--exclude-field=Package=" + self.exclude]
+        return []
+
+    def binary(self, fields):
+        name = fields.get("Package", "")
+        if self.include:
+            selected = re.search(self.include, name) is not None
+        else:
+            selected = not (self.exclude and re.search(self.exclude, name))
+        if selected:
+            self.binaries.add(name)
+        return selected
+
+    def source(self, fields):
+        if not self.active:
+            return True
+        built = re.split(r"\s*,\s*", fields.get("Binary", "").strip())
+        return any(name in self.binaries for name in built)
+
+
 def apt_references(config, root):
     apt = config["apt"]
     if not all(apt.get(key) for key in ("suites", "components", "architectures")):
         raise RetentionError("APT suites, components and architectures are required")
+    selection = AptFilter(apt)
     referenced = set()
+    verified = []
     for suite in apt["suites"]:
         base = "dists/" + relative_path(suite)
         release = list(paragraphs(metadata_file(root, base + "/Release")))
@@ -195,24 +275,42 @@ def apt_references(config, root):
             name, (digest, size) = selected
             path = metadata_file(root, base + "/" + name)
             verify_index(path, "sha256", digest, size)
-            for fields in paragraphs(path):
-                if source:
-                    directory = relative_path(fields["Directory"], encoded=True)
-                    files = fields.get("Checksums-Sha256") or fields.get("Files")
-                    if not files:
-                        raise RetentionError("Source index has no source file list")
-                    for line in files.splitlines():
-                        if line.strip():
-                            _checksum, _size, filename = line.split()
-                            referenced.add(
-                                relative_path(directory + "/" + filename, encoded=True)
-                            )
-                else:
-                    referenced.add(relative_path(fields["Filename"], encoded=True))
+            verified.append((path, source))
+    # Binaries first: a filtered source is kept only for a selected binary.
+    for path, source in sorted(verified, key=lambda item: item[1]):
+        for fields in paragraphs(path):
+            if source:
+                if not selection.source(fields):
+                    continue
+                directory = relative_path(fields["Directory"], encoded=True)
+                files = fields.get("Checksums-Sha256") or fields.get("Files")
+                if not files:
+                    raise RetentionError("Source index has no source file list")
+                for line in files.splitlines():
+                    if line.strip():
+                        _checksum, _size, filename = line.split()
+                        referenced.add(
+                            relative_path(directory + "/" + filename, encoded=True)
+                        )
+            elif selection.binary(fields):
+                referenced.add(relative_path(fields["Filename"], encoded=True))
     return referenced
 
 
 def rpm_references(root):
+    return set(rpm_packages(root))
+
+
+RPM_COMMON = "{http://linux.duke.edu/metadata/common}"
+XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
+
+
+def rpm_packages(root):
+    """Map each primary package location to its upstream checksum, size and base.
+
+    Callers that trust the values for publication must reject a non-None base and
+    check the checksum algorithm; retention only needs the locations.
+    """
     document = ET.parse(metadata_file(root, "repodata/repomd.xml"))
     ns = {"r": "http://linux.duke.edu/metadata/repo"}
     entries = document.findall("r:data[@type='primary']", ns)
@@ -230,30 +328,40 @@ def rpm_references(root):
         checksum.text,
         size.text if size is not None else None,
     )
-    referenced = set()
+    packages = {}
     with index_stream(path) as stream:
         count, expected = 0, None
         for event, element in ET.iterparse(stream, events=("start", "end")):
-            if (
-                event == "start"
-                and element.tag == "{http://linux.duke.edu/metadata/common}metadata"
-            ):
+            if event == "start" and element.tag == RPM_COMMON + "metadata":
                 expected = int(element.attrib["packages"])
-            if (
-                event == "end"
-                and element.tag == "{http://linux.duke.edu/metadata/common}package"
-            ):
-                location = element.find(
-                    "{http://linux.duke.edu/metadata/common}location"
-                )
+            if event == "end" and element.tag == RPM_COMMON + "package":
+                location = element.find(RPM_COMMON + "location")
                 if location is None:
                     raise RetentionError("RPM package has no location")
-                referenced.add(relative_path(location.attrib["href"], encoded=True))
+                name = relative_path(location.attrib["href"], encoded=True)
+                checksum = element.find(RPM_COMMON + "checksum")
+                size = element.find(RPM_COMMON + "size")
+                record = {
+                    "checksum": (
+                        (checksum.attrib.get("type", ""), (checksum.text or "").strip())
+                        if checksum is not None
+                        else None
+                    ),
+                    "size": (
+                        int(size.attrib["package"])
+                        if size is not None and "package" in size.attrib
+                        else None
+                    ),
+                    "base": location.attrib.get(XML_BASE),
+                }
+                if name in packages and packages[name] != record:
+                    raise RetentionError("Conflicting RPM primary entries: " + name)
+                packages[name] = record
                 count += 1
                 element.clear()
         if expected is None or expected != count:
             raise RetentionError("Incomplete RPM primary package list")
-    return referenced
+    return packages
 
 
 def current_references(config, root):

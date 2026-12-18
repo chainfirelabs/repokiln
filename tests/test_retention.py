@@ -111,6 +111,58 @@ class RetentionTests(unittest.TestCase):
         with self.assertRaises(retention.RetentionError):
             retention.current_references(self.config, self.root)
 
+    def filtered_repository(self):
+        """Index lists vault, vault-enterprise and terraform; only some are on disk."""
+        base = self.root / 'dists' / 'trixie'
+        packages = ''.join(f'Package: {name}\nFilename: pool/{name}.deb\n\n'
+                           for name in ('vault', 'vault-enterprise', 'terraform'))
+        sources = ''.join(f'Package: {name}-src\nBinary: {name}\nDirectory: pool/src\n'
+                          f'Checksums-Sha256:\n abc 7 {name}.tar.xz\n\n'
+                          for name in ('vault', 'vault-enterprise', 'terraform'))
+        release = 'Suite: trixie\nSHA256:\n'
+        for name, contents in (('main/binary-amd64/Packages', packages),
+                               ('main/source/Sources', sources)):
+            path = base / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(contents)
+            data = path.read_bytes()
+            release += f' {hashlib.sha256(data).hexdigest()} {len(data)} {name}\n'
+        (base / 'Release').write_text(release)
+        self.config['apt']['source'] = True
+
+    def test_package_filter_limits_references_and_sources_follow_binaries(self):
+        self.filtered_repository()
+        for settings, kept in (
+            ({'includePackages': ['vault']}, ['vault']),
+            ({'includePackages': ['vault.*'], 'excludePackages': ['.*-enterprise']}, ['vault']),
+            ({'excludePackages': ['.*-enterprise']}, ['vault', 'terraform']),
+            ({'includePackages': ['vault.*']}, ['vault', 'vault-enterprise']),
+        ):
+            with self.subTest(settings=settings):
+                self.config['apt'] = {**self.config['apt'], 'includePackages': [],
+                                      'excludePackages': [], **settings}
+                for name in kept:
+                    self.package(f'pool/{name}.deb')
+                    self.package(f'pool/src/{name}.tar.xz')
+                expected = {f'pool/{n}.deb' for n in kept} | {f'pool/src/{n}.tar.xz' for n in kept}
+                self.assertEqual(retention.current_references(self.config, self.root), expected)
+                # A selected package that is missing is still damage.
+                (self.root / f'pool/{kept[0]}.deb').unlink()
+                with self.assertRaises(retention.RetentionError):
+                    retention.current_references(self.config, self.root)
+                self.package(f'pool/{kept[0]}.deb')
+
+    def test_filtered_out_packages_age_out_through_retention(self):
+        self.filtered_repository()
+        self.config['apt'].update(source=False, includePackages=['vault'])
+        vault = self.package('pool/vault.deb')
+        dropped = self.package('pool/terraform.deb')
+        retention.cleanup(self.config, self.root, now=1000)
+        self.assertTrue(dropped.exists())
+        retention.cleanup(self.config, self.root, now=1000 + 2 * 86400)
+        self.assertFalse(dropped.exists())
+        self.assertTrue(vault.exists())
+
     def test_rpm_primary_checksum_and_complete_package_count(self):
         package = self.package('Packages/live.rpm')
         primary = gzip.compress(b'<metadata xmlns="http://linux.duke.edu/metadata/common" packages="1">'
@@ -154,19 +206,6 @@ class RetentionTests(unittest.TestCase):
             worker.sync_apt(self.config, self.root)
         self.assertIn('--nocleanup', run.call_args.args[0])
         self.assertNotIn('--postcleanup', run.call_args.args[0])
-
-    def test_rpm_retention_does_not_verify_obsolete_packages_or_delete_them(self):
-        config = {'type': 'rpm', 'retention': {'enabled': True},
-                  'rpm': {'baseurl': 'https://example.com/repo', 'releasever': '43', 'signingKeys': 'keys'}}
-        self.package('live.rpm')
-        self.package('old.rpm')
-        with patch.object(worker.Path, 'write_text'), patch.object(worker.Path, 'mkdir'), \
-             patch.object(retention, 'current_references', return_value={'live.rpm'}), patch.object(worker, 'run') as run:
-            run.return_value.stdout = 'digests signatures OK'
-            worker.download_rpm(config, self.root)
-        self.assertNotIn('--delete', run.call_args_list[1].args[0])
-        self.assertEqual(run.call_count, 3)
-        self.assertEqual(run.call_args.args[0][-1], self.root / 'live.rpm')
 
     def test_tampered_state_and_missing_metadata_do_not_delete(self):
         state = self.root.parent / '.repo-retention.json'

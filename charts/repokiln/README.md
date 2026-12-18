@@ -11,8 +11,8 @@ using ingress. The chart does not install an ingress controller or manage DNS.
 From the repository root:
 
 ```sh
-docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.18.3 ./worker
-docker push ghcr.io/chainfirelabs/repokiln:0.18.3
+docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.20.1 ./worker
+docker push ghcr.io/chainfirelabs/repokiln:0.20.1
 cp charts/repokiln/values.yaml mirrors.yaml
 # Edit image, repository definitions, storage, and hostnames in mirrors.yaml.
 helm upgrade --install mirrors ./charts/repokiln \
@@ -146,11 +146,14 @@ APT settings select host, root, suites, components, architectures, and optional
 sources. Empty `apt.signingKeys` uses Debian's archive keyring from the image.
 For Ubuntu/third-party APT repositories, supply ASCII-armored public signing keys.
 APT Release signatures are verified. RPM settings select an explicit
-`baseurl`, `releasever`, and trusted ASCII-armored package signing keys. RPM uses
-DNF repokiln with upstream metadata and checks downloaded RPM signatures against
-an isolated trust database. It does not authenticate RPM repository metadata;
+`baseurl`, `releasever`, and trusted ASCII-armored package signing keys. RPM syncs
+mirror upstream metadata verbatim, check every file against its upstream checksum
+and check RPM signatures against an isolated trust database. The base URL must not
+contain credentials. It does not authenticate RPM repository metadata;
 HTTPS and upstream trust are still required. RPM package/architecture filtering
 is intentionally omitted to preserve consistency with upstream metadata.
+APT mirrors can be limited to selected packages; see
+[APT package filters](#apt-package-filters-aptincludepackages-aptexcludepackages).
 
 ### Upstream transport (`method`)
 
@@ -179,6 +182,50 @@ always checked, so tampered packages are rejected. Metadata that upstream does
 not sign (RPM metadata without `metadataGpgcheck: true`, unsigned pacman
 databases) is then authenticated by nothing, and an on-path attacker can withhold
 updates or replay older metadata. Use HTTP only on networks you trust.
+
+### APT package filters (`apt.includePackages`, `apt.excludePackages`)
+
+Large vendor repositories often hold far more than a mirror needs.
+HashiCorp's trixie repository, for example, is about 242 GiB, most of it
+Enterprise, FIPS and HSM builds. A package filter downloads only the binary
+packages whose `Package` name matches:
+
+```yaml
+apt:
+  host: apt.releases.hashicorp.com
+  root: /                        # The archive sits at the top of the host.
+  suites: [trixie]
+  components: [main]
+  architectures: [amd64]
+  signingKeys: |
+    <HashiCorp's ASCII-armored public key>
+  includePackages: [terraform, vault, consul, nomad, packer, boundary, vagrant]
+  excludePackages: ['.*-enterprise']
+```
+
+- Without `includePackages`, every package is mirrored except those matching
+  `excludePackages`.
+- With `includePackages`, only packages matching one of its entries are
+  mirrored, minus any matching `excludePackages`.
+- Each entry is a regular expression matched against the whole package name:
+  `vault` does not match `vault-enterprise`, `vault.*` does. Entries may use
+  letters, digits and `. + _ - * ? | ( ) [ ] { } , ^ $`, and a backslash only
+  before punctuation. `(?...)` groups are rejected.
+- With `source: true`, a source package is mirrored when it builds at least
+  one mirrored binary package.
+
+The filter selects package files only. Upstream's signed `InRelease` and
+`Packages` indexes are mirrored unchanged, so clients keep trusting upstream's
+key. Those indexes still list every package. `apt` therefore offers filtered-out
+packages, and downloading one fails with `404 Not Found`. A client that needs a
+filtered-out package needs a wider filter.
+
+Changing the filter takes effect on the next sync. Files that are no longer
+selected are removed with the mirror's retention policy: at once by debmirror
+without retention, after the grace period with it. Validation and replication
+check only the selected packages. A replica must use the same filter as its
+source, or replication verification fails on the packages it lacks. Hosted
+repositories reject package filters.
 
 ### APT index diffs (`apt.diff`)
 
@@ -818,15 +865,52 @@ caller or 503 for overall capacity and release slots after disconnects/errors.
 
 ## Verified RPM promotion
 
-RPM syncs download into an isolated directory on the repository volume and check
-all referenced RPM signatures before publishing anything. Existing RPMs are reused
-through independent copies (CoW where supported); live files are never hardlinked
-into mutable staging. This requires temporary free space for the staged package
-set and incurs copy I/O on filesystems without CoW. An upstream changing bytes at
-an existing package URL is rejected. Verified packages and indexes are promoted
-before `repodata/repomd.xml`, which is replaced last. This prevents publication of
-unchecked downloads; it does not promise a transaction spanning multiple HTTP
-requests or preserve old packages unless retention is enabled.
+RPM syncs download upstream metadata into an isolated directory and new packages
+into a download cache, both on the repository volume. They check each file against
+the checksum upstream lists for it, and check the signature of every new package
+before publishing anything. Extra free space is only needed for new packages and
+metadata. Verified
+packages and indexes are promoted before `repodata/repomd.xml`, which is replaced
+last. This prevents publication of unchecked downloads; it does not promise a
+transaction spanning multiple HTTP requests or preserve old packages unless
+retention is enabled. Up to three downloads run in parallel and each is retried,
+since redirectors such as `download.fedoraproject.org` may send each request to a
+different mirror.
+
+A failed or interrupted sync keeps what it downloaded. Finished packages stay in
+the download cache (`.rpm-downloads` beside the repository) and a package cut off
+partway stays as `<name>.part`. The next sync, or the Job's next retry, checks
+each cached file against the upstream checksum, resumes partial files with an
+HTTP Range request (starting the file over if the server ignores it) and downloads
+only what is missing. A cached file that fails its checksum is downloaded again,
+and every cached package is still signature-checked before publication. The cache
+is removed after a successful sync. Packages left in the staging directory of a
+sync that was killed are moved into the cache by the next sync.
+
+Upstream can remove packages while a long sync runs: an updates repository
+replaces packages several times a day, and a first sync may take hours. When
+packages listed in the metadata being synced are no longer served, the sync reads
+upstream metadata again and continues with the new package list, up to two times,
+keeping everything already downloaded. If packages keep disappearing it fails, and
+the next attempt starts from the cache.
+
+Packages that are already published are not downloaded, copied or read again.
+After each successful sync the worker records, beside the repository, every
+published package's verified checksum and file identity (inode, size and
+modification time). On the next sync a package is reused untouched when its file
+identity still matches that record and upstream still lists the same checksum. A
+published file whose identity changed is hashed and signature-checked in place; if
+its bytes no longer match upstream, the sync fails. An upstream changing the bytes
+at an existing package URL is rejected.
+
+Reused packages are trusted because their file identity is unchanged, not because
+their bytes were re-read. A writer that bypasses repokiln and preserves a file's
+size and modification time would not be noticed until the next full verification.
+Every `rpm.fullVerifyDays` days (default 30) a sync hashes and signature-checks all
+published packages again; `0` does so on every sync. A full verification also runs
+when the record is missing or unreadable and when `rpm.signingKeys` change. The
+first sync after upgrading from a release without the record is a full
+verification of existing packages; it does not download them again.
 
 Set `rpm.metadataGpgcheck: true` when upstream supplies a signed `repomd.xml` using
 the configured `rpm.signingKeys`. It defaults to false for upstreams that do not

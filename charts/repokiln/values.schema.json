@@ -129,6 +129,30 @@
               },
               "signingKeys": {
                 "type": "string"
+              },
+              "includePackages": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^(?:[A-Za-z0-9.+_*?|()\\[\\]{},^$-]|\\\\[.+*?|()\\[\\]{}^$-])+$",
+                  "not": {
+                    "pattern": "\\(\\?"
+                  }
+                }
+              },
+              "excludePackages": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^(?:[A-Za-z0-9.+_*?|()\\[\\]{},^$-]|\\\\[.+*?|()\\[\\]{}^$-])+$",
+                  "not": {
+                    "pattern": "\\(\\?"
+                  }
+                }
               }
             },
             "required": [
@@ -185,6 +209,10 @@
               },
               "metadataGpgcheck": {
                 "type": "boolean"
+              },
+              "fullVerifyDays": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "required": [],
@@ -955,6 +983,12 @@
                     },
                     "source": {
                       "const": false
+                    },
+                    "includePackages": {
+                      "maxItems": 0
+                    },
+                    "excludePackages": {
+                      "maxItems": 0
                     }
                   }
                 }

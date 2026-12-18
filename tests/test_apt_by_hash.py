@@ -1,4 +1,6 @@
 import hashlib
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -127,9 +129,35 @@ class ByHashTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             apt_by_hash.install_hook(script)
         script.write_text('say("Everything OK. Moving meta files ...");')
+        with self.assertRaises(RuntimeError):
+            apt_by_hash.install_hook(script)
+        script.write_text(
+            apt_by_hash.URL_LINE + '\nsay("Everything OK. Moving meta files ...");'
+        )
         apt_by_hash.install_hook(script)
         self.assertLess(
             script.read_text().index("system("), script.read_text().index("say(")
+        )
+        self.assertIn(apt_by_hash.ROOTLESS_URL_LINE, script.read_text())
+        self.assertNotIn(apt_by_hash.URL_LINE, script.read_text())
+
+    @unittest.skipUnless(shutil.which("perl"), "Perl required")
+    def test_rootless_url_has_single_slash(self):
+        program = (
+            'my ($download_method, $host, $file) = ("https", "example.org", "dists/x/Release");'
+            'for my $remoteroot ("", "debian") {'
+            + apt_by_hash.ROOTLESS_URL_LINE
+            + ' print "$url\\n"; }'
+        )
+        output = subprocess.run(
+            ["perl", "-e", program], check=True, capture_output=True, text=True
+        ).stdout.split()
+        self.assertEqual(
+            output,
+            [
+                "https://example.org/dists/x/Release",
+                "https://example.org/debian/dists/x/Release",
+            ],
         )
 
 

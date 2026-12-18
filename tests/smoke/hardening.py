@@ -65,6 +65,18 @@ printf fixture > %{{buildroot}}/usr/share/{name}/fixture
     config={'type':'rpm','rpm':{'baseurl':upstream.as_uri(),'releasever':'1','signingKeys':public,'metadataGpgcheck':True}}
     worker.sync_rpm(config,target)
     assert (target/signed.name).read_bytes()==signed.read_bytes()
+    assert (root/'.rpm-verified.json').is_file()
+    second=rpm('second-fixture',True);rpm_metadata()
+    actual=worker.run;checked=[]
+    def tracking(args,**kwargs):
+        if '--checksig' in map(str,args):checked.append(Path(str(list(args)[-1])).name)
+        return actual(args,**kwargs)
+    worker.run=tracking
+    try:worker.sync_rpm(config,target)
+    finally:worker.run=actual
+    assert checked==[second.name],checked
+    assert (target/second.name).read_bytes()==second.read_bytes()
+    print('Incremental RPM sync verified only the new signed package and reused the published one',flush=True)
     published=(target/'repodata/repomd.xml').read_bytes()
     unsigned=rpm('unsigned-fixture',False);rpm_metadata()
     try:worker.sync_rpm(config,target)

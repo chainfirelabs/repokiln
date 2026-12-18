@@ -94,6 +94,26 @@ class TransferTests(unittest.TestCase):
         self.config['apt']['signingKeys']='not a key'
         with self.assertRaises(Exception):transfer.snapshot(self.source,str(uuid.uuid4()),self.config)
 
+    def test_filtered_mirror_replicates_and_replica_must_share_the_filter(self):
+        root=self.source/'repository'
+        index=root/'dists/trixie/main/binary-amd64/Packages'
+        extra=b'Package: example-enterprise\nVersion: 1\nArchitecture: amd64\nFilename: pool/main/enterprise.deb\nSize: 3\nSHA256: ' + hashlib.sha256(b'big').hexdigest().encode() + b'\n\n'
+        data=index.read_bytes()+extra;index.write_bytes(data)
+        release=root/'dists/trixie/Release'
+        release.write_text(f'Suite: trixie\nSHA256:\n {hashlib.sha256(data).hexdigest()} {len(data)} main/binary-amd64/Packages\n')
+        subprocess.run(['gpg','--homedir',str(self.gpg),'--batch','--yes','--armor','--detach-sign','-o',str(release)+'.gpg',str(release)],check=True,capture_output=True)
+        # Unfiltered, the unmirrored enterprise package counts as damage.
+        with self.assertRaises(RuntimeError):transfer.snapshot(self.source,str(uuid.uuid4()),self.config)
+        self.config['apt']['excludePackages']=['.*-enterprise']
+        generation=str(uuid.uuid4());repo=str(uuid.uuid4())
+        transfer.snapshot(self.source,generation,self.config)
+        client=SnapshotClient(self.source/'.replication'/generation)
+        unfiltered=json.loads(json.dumps(self.config));del unfiltered['apt']['excludePackages']
+        with self.assertRaises(RuntimeError):transfer.receive(self.dest,generation,repo,unfiltered,client)
+        transfer.receive(self.dest,generation,repo,self.config,client)
+        self.assertEqual((self.dest/'repository/pool/main/example.deb').read_bytes(),b'package-one')
+        self.assertFalse((self.dest/'repository/pool/main/enterprise.deb').exists())
+
 
 class RPMSignatureStatusTests(unittest.TestCase):
     def test_unknown_key_text_cannot_pass_even_if_tool_reports_success(self):

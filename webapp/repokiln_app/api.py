@@ -121,7 +121,7 @@ def create_app(settings=None):
         yield
         engine.dispose()
 
-    app = FastAPI(title="repokiln management API", version="0.18.3", lifespan=lifespan)
+    app = FastAPI(title="repokiln management API", version="0.20.1", lifespan=lifespan)
     app.state.sessions = sessions
     app.state.settings = settings
     app.state.authenticate = authentication.current

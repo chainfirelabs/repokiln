@@ -73,6 +73,33 @@ class ChartTests(unittest.TestCase):
             values['repositories'][0]['apt']['diff'] = diff
             self.render(values, success=False)
 
+    def test_apt_package_filter_reaches_worker_config_and_is_validated(self):
+        values = yaml.safe_load((CHART / 'values.yaml').read_text())
+        apt = values['repositories'][0]['apt']
+        apt.update(includePackages=['terraform', 'vault', r'consul(-esm)?'],
+                   excludePackages=[r'.*-enterprise'])
+        docs = self.render(values)
+        config = next(d for d in docs if d['kind'] == 'ConfigMap')
+        rendered = json.loads(config['data']['repository.json'])['apt']
+        self.assertEqual(rendered['includePackages'], ['terraform', 'vault', r'consul(-esm)?'])
+        self.assertEqual(rendered['excludePackages'], [r'.*-enterprise'])
+        for key, bad in (('includePackages', 'vault'), ('includePackages', ['']),
+                         ('includePackages', ['(?!x)vault']), ('excludePackages', ['a b']),
+                         ('excludePackages', ['x\\d']), ('excludePackages', [3])):
+            with self.subTest(key=key, bad=bad):
+                broken = copy.deepcopy(values)
+                broken['repositories'][0]['apt'][key] = bad
+                self.render(broken, success=False)
+
+    def test_hashicorp_example_renders_a_filtered_top_level_archive(self):
+        values = yaml.safe_load((CHART / 'examples/hashicorp.yaml').read_text())
+        docs = self.render(values)
+        config = next(d for d in docs if d['kind'] == 'ConfigMap')
+        apt = json.loads(config['data']['repository.json'])['apt']
+        self.assertEqual(apt['root'], '/')
+        self.assertIn('vault', apt['includePackages'])
+        self.assertIn('BEGIN PGP PUBLIC KEY BLOCK', apt['signingKeys'])
+
     def test_shared_storage_subdirectory_creation_and_isolation(self):
         values = yaml.safe_load((CHART / 'values.yaml').read_text())
         values['repositories'][0]['storage']['subPath'] = 'debian-13'

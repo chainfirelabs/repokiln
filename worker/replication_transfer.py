@@ -117,55 +117,52 @@ def verify(config, root):
     if config["type"] == "apt":
         import package_retention as metadata
 
+        def first_index(base, name):
+            return next(
+                (
+                    base / (name + suffix)
+                    for suffix in (".xz", ".gz", ".bz2", ".zst", "")
+                    if (base / (name + suffix)).is_file()
+                ),
+                None,
+            )
+
         content = root / "repository"
+        # A filtered mirror holds only the selected packages; a replica must use
+        # the same filter as its source or verification fails on missing files.
+        selection = metadata.AptFilter(config["apt"])
+        binaries, sources = [], []
         for suite in config["apt"]["suites"]:
             for component in config["apt"]["components"]:
+                dists = content / "dists" / suite / component
                 for arch in dict.fromkeys([*config["apt"]["architectures"], "all"]):
-                    base = content / "dists" / suite / component / ("binary-" + arch)
-                    index = next(
-                        (
-                            base / ("Packages" + suffix)
-                            for suffix in (".xz", ".gz", ".bz2", ".zst", "")
-                            if (base / ("Packages" + suffix)).is_file()
-                        ),
-                        None,
-                    )
-                    if index:
-                        for fields in metadata.paragraphs(index):
-                            path = metadata.package_file(
-                                content,
-                                metadata.relative_path(
-                                    fields["Filename"], encoded=True
-                                ),
-                            )
-                            metadata.verify_index(
-                                path, "sha256", fields["SHA256"], int(fields["Size"])
-                            )
+                    binaries.append(first_index(dists / ("binary-" + arch), "Packages"))
                 if config["apt"].get("source"):
-                    base = content / "dists" / suite / component / "source"
-                    index = next(
-                        (
-                            base / ("Sources" + suffix)
-                            for suffix in (".xz", ".gz", ".bz2", ".zst", "")
-                            if (base / ("Sources" + suffix)).is_file()
-                        ),
-                        None,
-                    )
-                    if index:
-                        for fields in metadata.paragraphs(index):
-                            for record in fields["Checksums-Sha256"].splitlines():
-                                if record.strip():
-                                    checksum, size, filename = record.split()
-                                    path = metadata.package_file(
-                                        content,
-                                        metadata.relative_path(
-                                            fields["Directory"] + "/" + filename,
-                                            encoded=True,
-                                        ),
-                                    )
-                                    metadata.verify_index(
-                                        path, "sha256", checksum, int(size)
-                                    )
+                    sources.append(first_index(dists / "source", "Sources"))
+        for index in filter(None, binaries):
+            for fields in metadata.paragraphs(index):
+                if not selection.binary(fields):
+                    continue
+                path = metadata.package_file(
+                    content, metadata.relative_path(fields["Filename"], encoded=True)
+                )
+                metadata.verify_index(
+                    path, "sha256", fields["SHA256"], int(fields["Size"])
+                )
+        for index in filter(None, sources):
+            for fields in metadata.paragraphs(index):
+                if not selection.source(fields):
+                    continue
+                for record in fields["Checksums-Sha256"].splitlines():
+                    if record.strip():
+                        checksum, size, filename = record.split()
+                        path = metadata.package_file(
+                            content,
+                            metadata.relative_path(
+                                fields["Directory"] + "/" + filename, encoded=True
+                            ),
+                        )
+                        metadata.verify_index(path, "sha256", checksum, int(size))
     if config["type"] == "rpm":
         import subprocess
 

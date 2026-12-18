@@ -14,7 +14,9 @@ reads `/config/repository.json`, syncs one repository, and exits with success or
 failure. An optional authenticated trigger API can create these same Kubernetes
 Jobs on demand; enable it per repository with `trigger.enabled`. Kubernetes
 handles scheduling and retries. APT repositories use
-`debmirror`; RPM repositories use `dnf reposync` and package signature checks.
+`debmirror`; RPM repositories download only new packages, checked against upstream
+checksums and package signatures before publication; an interrupted RPM sync
+keeps and resumes its downloads.
 Arch Linux/Pacman mirrors verify package checksums, identities and OpenPGP signatures;
 see the [Arch Helm example](charts/repokiln/examples/archlinux.yaml).
 Alpine APK mirrors use native signed-index/package verification; see the
@@ -64,10 +66,10 @@ upgrades. Publish a new worker tag after each rebuild and update Helm values.
 ## Install
 
 ```sh
-docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.18.3 ./worker
-docker push ghcr.io/chainfirelabs/repokiln:0.18.3
-docker build --pull -t ghcr.io/chainfirelabs/repokiln/webapp:0.18.3 ./webapp
-docker push ghcr.io/chainfirelabs/repokiln/webapp:0.18.3
+docker build --pull --no-cache -t ghcr.io/chainfirelabs/repokiln:0.20.1 ./worker
+docker push ghcr.io/chainfirelabs/repokiln:0.20.1
+docker build --pull -t ghcr.io/chainfirelabs/repokiln/webapp:0.20.1 ./webapp
+docker push ghcr.io/chainfirelabs/repokiln/webapp:0.20.1
 cp charts/repokiln/values.yaml mirrors.yaml
 # Edit the image reference, repositories, storage and ingress hostnames.
 helm upgrade --install mirrors ./charts/repokiln \
@@ -98,6 +100,12 @@ Optional per-repository `retention: {enabled: true, days: 7}` keeps unreferenced
 packages until the grace period expires and a subsequent sync succeeds. It is
 disabled by default. See [package retention](charts/repokiln/README.md#optional-package-retention).
 
+APT mirrors can be limited to selected packages with `apt.includePackages` and
+`apt.excludePackages`, for example to mirror a few products from a large vendor
+repository. Upstream's signed indexes are kept unchanged, so they still list
+every package, and clients get a 404 for filtered-out ones. See
+[APT package filters](charts/repokiln/README.md#apt-package-filters-aptincludepackages-aptexcludepackages).
+
 APT mirrors publish checksum-verified `by-hash/SHA256` and `by-hash/SHA512`
 index URLs before debmirror exposes new Release metadata. These are independent
 copies, so replacing a normal index cannot change an existing hash URL. Upstream
@@ -108,7 +116,8 @@ successful sync that observes the index is no longer current. This adds metadata
 storage and copy/checksum I/O, without duplicating package payloads. Enable package
 retention too when clients need to finish downloads against older package lists.
 The image build verifies the debmirror publication hook is still present and
-fails if an upstream change moves that boundary.
+fails if an upstream change moves that boundary. It also lets `root: /` address
+an archive at the top of its host, such as `apt.releases.hashicorp.com`.
 
 Helm and the Python worker are the only supported deployment and sync paths.
 For migration from earlier standalone installs, see the
@@ -184,9 +193,9 @@ Current publication targets:
 
 | Artifact | GHCR reference | Version source |
 | --- | --- | --- |
-| Worker | `ghcr.io/chainfirelabs/repokiln:0.18.3` | Chart `appVersion` and default worker image tag |
-| Webapp | `ghcr.io/chainfirelabs/repokiln/webapp:0.18.3` | Frontend package/lockfile, OpenAPI version and default webapp image |
-| Helm chart | `oci://ghcr.io/chainfirelabs/repokiln/charts/repokiln:0.18.3` | Chart `version` |
+| Worker | `ghcr.io/chainfirelabs/repokiln:0.20.1` | Chart `appVersion` and default worker image tag |
+| Webapp | `ghcr.io/chainfirelabs/repokiln/webapp:0.20.1` | Frontend package/lockfile, OpenAPI version and default webapp image |
+| Helm chart | `oci://ghcr.io/chainfirelabs/repokiln/charts/repokiln:0.20.1` | Chart `version` |
 
 Images also receive `sha-<full GitHub commit SHA>` tags. The workflow validates
 the version sources before publishing; a `v*` Git tag must match the chart
@@ -213,5 +222,5 @@ After the first successful publication:
 
 ```sh
 helm upgrade --install repokiln oci://ghcr.io/chainfirelabs/repokiln/charts/repokiln \
-  --version 0.18.3 --namespace repokiln --create-namespace -f mirrors.yaml
+  --version 0.20.1 --namespace repokiln --create-namespace -f mirrors.yaml
 ```

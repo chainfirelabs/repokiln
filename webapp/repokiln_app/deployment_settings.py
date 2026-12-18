@@ -422,6 +422,8 @@ def register(app, settings, sessions, current):
                         ("components", "APT components"),
                         ("architectures", "APT architectures"),
                         ("source", "Source packages"),
+                        ("includePackages", "Mirrored packages only"),
+                        ("excludePackages", "Excluded packages"),
                     ):
                         field(group, "apt." + key, label, apt.get(key))
                 for kind in ("apt", "rpm", "apk", "pacman"):

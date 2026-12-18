@@ -145,17 +145,30 @@ def cleanup(config, target, now=None):
         path.unlink()
 
 
+# debmirror strips a leading "/" from --root, so "root: /" (an archive at the
+# top of its host, such as apt.releases.hashicorp.com) leaves an empty root and
+# "https://host//dists/...", which some servers answer with 404.
+URL_LINE = 'my $url="$download_method://${host}/${remoteroot}/${file}";'
+ROOTLESS_URL_LINE = (
+    'my $url="$download_method://${host}/"'
+    ' . (length $remoteroot ? "${remoteroot}/" : "") . $file;'
+)
+
+
 def install_hook(path):
     """Fail the image build if the upstream publication boundary has changed."""
     marker = 'say("Everything OK. Moving meta files ...");'
     source = path.read_text()
     if source.count(marker) != 1:
         raise RuntimeError("Unsupported debmirror publication boundary")
+    if source.count(URL_LINE) != 1:
+        raise RuntimeError("Unsupported debmirror download URL construction")
     hook = (
         'system("/usr/bin/python3", "/usr/local/bin/apt_by_hash.py", '
         '"$mirrordir/$tempdir", "$mirrordir") == 0 '
         'or die "APT by-hash publication failed\\n";\n'
     )
+    source = source.replace(URL_LINE, ROOTLESS_URL_LINE)
     path.write_text(source.replace(marker, hook + marker))
 
 

@@ -2,7 +2,6 @@ import importlib.util
 from pathlib import Path
 import sys
 import subprocess
-import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -54,26 +53,31 @@ class WorkerTests(unittest.TestCase):
                 worker.sync_apt({'apt': apt}, Path('/mirror/repository'))
             self.assertIn(expected, run.call_args.args[0])
 
-    def test_rpm_baseurl_scheme_must_match_method(self):
-        for rpm in [{'baseurl': 'http://example.com/repo/'},
-                    {'baseurl': 'https://example.com/repo/', 'method': 'http'},
-                    {'baseurl': 'http://example.com/repo/', 'method': 'ftp'}]:
-            config = {'rpm': dict(rpm, releasever='43', signingKeys='keys')}
-            with patch.object(worker, 'run') as run, self.assertRaises(ValueError):
-                worker.download_rpm(config, Path('/mirror/repository'))
+    def test_apt_package_filter_becomes_one_debmirror_field_filter(self):
+        base = {'host': 'apt.releases.hashicorp.com', 'root': '/', 'suites': ['trixie'],
+                'components': ['main'], 'architectures': ['amd64']}
+        cases = [
+            ({}, []),
+            ({'includePackages': [], 'excludePackages': []}, []),
+            ({'includePackages': ['terraform', 'vault']},
+             ['--include-field=Package=^(?:terraform|vault)$']),
+            ({'excludePackages': ['.*-enterprise', '.*-fips1402']},
+             ['--exclude-field=Package=^(?:.*-enterprise|.*-fips1402)$']),
+            # debmirror ignores --exclude-field once --include-field is set.
+            ({'includePackages': ['vault.*'], 'excludePackages': ['vault-enterprise']},
+             ['--include-field=Package=^(?!(?:vault-enterprise)$)(?:vault.*)$']),
+        ]
+        for settings, expected in cases:
+            with self.subTest(settings=settings), patch.object(worker, 'run') as run:
+                worker.sync_apt({'apt': dict(base, **settings)}, Path('/mirror/repository'))
+                args = run.call_args.args[0]
+                self.assertEqual([a for a in args if a.startswith(('--include-field', '--exclude-field'))],
+                                 expected)
+        for bad in ('vault', [''], ['(?{ system("id") })'], ['a b'], ['x\\d'], ['('], [None]):
+            with self.subTest(bad=bad), patch.object(worker, 'run') as run, \
+                    self.assertRaises(worker.package_retention.RetentionError):
+                worker.sync_apt({'apt': dict(base, includePackages=bad)}, Path('/mirror/repository'))
             run.assert_not_called()
-        config = {'rpm': {'baseurl': 'http://example.com/repo/', 'method': 'http',
-                          'releasever': '43', 'signingKeys': 'keys'}}
-        with tempfile.TemporaryDirectory() as directory:
-            with patch.object(worker.Path, 'write_text') as write, patch.object(worker.Path, 'mkdir'), patch.object(worker.package_retention, 'current_references', return_value=set()), patch.object(worker, 'run'):
-                worker.download_rpm(config, Path(directory))
-            self.assertIn('baseurl=http://example.com/repo/\n', write.call_args_list[0].args[0])
-        # Local file:// fixtures (used by the image smoke test) are not network methods.
-        config = {'rpm': {'baseurl': 'file:///fixture/upstream', 'releasever': '43', 'signingKeys': 'keys'}}
-        with tempfile.TemporaryDirectory() as directory:
-            with patch.object(worker.Path, 'write_text'), patch.object(worker.Path, 'mkdir'), patch.object(worker.package_retention, 'current_references', return_value=set()), patch.object(worker, 'run') as run:
-                worker.download_rpm(config, Path(directory))
-            self.assertTrue(run.called)
 
     def test_upstream_failure_propagates(self):
         config = {'apt': {'host': 'deb.debian.org', 'root': 'debian',
@@ -81,19 +85,3 @@ class WorkerTests(unittest.TestCase):
         with patch.object(worker, 'run', side_effect=subprocess.CalledProcessError(1, 'debmirror')):
             with self.assertRaises(subprocess.CalledProcessError):
                 worker.sync_apt(config, Path('/mirror/repository'))
-
-    def test_rpm_checks_trusted_signatures_and_keeps_complete_metadata(self):
-        config = {'rpm': {'baseurl': 'https://example.com/repo/', 'releasever': '43', 'signingKeys': 'keys'}}
-        with tempfile.TemporaryDirectory() as directory:
-            target = Path(directory)
-            (target / 'package.rpm').touch()
-            with patch.object(worker.Path, 'write_text'), patch.object(worker.Path, 'mkdir'), patch.object(worker.package_retention, 'current_references', return_value={'package.rpm'}), patch.object(worker, 'run') as run:
-                run.return_value.stdout = 'package.rpm: digests signatures OK'
-                worker.download_rpm(config, target)
-                download = run.call_args_list[1].args[0]
-                self.assertIn('--download-metadata', download)
-                self.assertNotIn('--newest-only', download)
-                self.assertEqual(run.call_count, 3)
-                run.return_value.stdout = 'package.rpm: digests OK'
-                with self.assertRaises(RuntimeError):
-                    worker.download_rpm(config, target)
