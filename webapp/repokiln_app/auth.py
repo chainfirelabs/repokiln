@@ -25,6 +25,8 @@ class Identity:
     csrf: str | None = None
     auth_method: str = "oidc"
     must_change_password: bool = False
+    # True only for a signed-in browser session: bearer tokens cannot manage keys.
+    interactive: bool = False
 
     def permissions(self, repository_key=None):
         roles = set()
@@ -162,6 +164,12 @@ class Authentication:
         return user
 
     def bearer(self, token):
+        from .api_keys import PREFIX
+
+        if token.startswith(PREFIX):
+            from .api_keys import authenticate
+
+            return authenticate(self.sessions, self.settings, token)
         if token.startswith("rpk_"):
             from .credentials import check
             from .db import Repository
@@ -306,6 +314,7 @@ class Authentication:
                         )
                     if not identity.permissions():
                         raise HTTPException(403, "No application role assigned")
+                    identity.interactive = True
                     if request.method not in ("GET", "HEAD", "OPTIONS"):
                         if request.headers.get(
                             "origin"

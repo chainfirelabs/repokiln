@@ -169,7 +169,7 @@ def test_migration_schema_and_roundtrip(factory, settings):
     command.downgrade(config, "base")
     command.upgrade(config, "head")
     with factory() as db:
-        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0007"
+        assert db.scalar(text("SELECT version_num FROM alembic_version")) == "0008"
 
 
 def test_discovery_safe_inventory_and_archival(client, settings, factory, catalog):

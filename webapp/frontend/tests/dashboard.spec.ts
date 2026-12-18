@@ -953,3 +953,72 @@ for (const [manualTriggerEnabled, text] of [
     await expect(schedule.locator("dd")).toHaveText(text);
   });
 }
+
+test("api keys: create a scoped key that never expires, then revoke it", async ({
+  page,
+}) => {
+  await routes(page);
+  const keys: any[] = [];
+  let body: any = null;
+  await page.route("**/api/v1/api-keys", (route) => {
+    if (route.request().method() === "POST") {
+      body = route.request().postDataJSON();
+      expect(route.request().headers()["x-csrf-token"]).toBe("test-csrf");
+      const key = {
+        id: "key-1",
+        name: body.name,
+        owner: "subject",
+        owner_name: "Test operator",
+        role: body.role,
+        repositories: body.repositories,
+        created_at: stamp,
+        expires_at: null,
+        revoked_at: null,
+        last_used_at: null,
+      };
+      keys.push(key);
+      return route.fulfill({
+        status: 201,
+        json: { ...key, token: "rpka_key-1.one-time-secret" },
+      });
+    }
+    return route.fulfill({ json: { items: keys } });
+  });
+  let revoked = false;
+  await page.route("**/api/v1/api-keys/key-1/revoke", (route) => {
+    revoked = true;
+    keys[0] = { ...keys[0], revoked_at: stamp };
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "⚿ API keys" }).click();
+  await expect(page.getByText("No API keys yet.")).toBeVisible();
+  await page.getByLabel("Name", { exact: true }).fill("nightly-sync");
+  await page.getByLabel("Expires").selectOption("never");
+  await expect(page.getByText("works until it is revoked")).toBeVisible();
+  await page
+    .getByLabel("All repositories, including ones added later")
+    .uncheck();
+  await page
+    .getByRole("group", { name: "Repositories" })
+    .getByLabel("debian-13")
+    .check();
+  await page.getByRole("button", { name: "Create API key" }).click();
+  await expect(page.locator(".credential-reveal pre").first()).toHaveText(
+    "rpka_key-1.one-time-secret",
+  );
+  expect(body).toEqual({
+    name: "nightly-sync",
+    role: "operator",
+    repositories: ["repo-1"],
+    expires_in_days: null,
+  });
+  await expect(page.locator(".run-link")).toContainText("Expires never");
+  await expect(page.locator(".run-link")).toContainText("debian-13");
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Revoke" }).click();
+  await expect(page.locator(".run-link")).toContainText("Revoked");
+  expect(revoked).toBe(true);
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.locator(".credential-reveal")).toHaveCount(0);
+});

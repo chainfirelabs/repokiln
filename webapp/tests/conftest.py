@@ -57,7 +57,7 @@ def clean(factory):
     with factory.begin() as db:
         db.execute(
             text(
-                "TRUNCATE replication_peers, local_administrator, users, installations, storage_targets, credentials, repositories, runs, attempts, log_chunks, run_events, browser_sessions, audit_events, controller_state, storage_samples CASCADE"
+                "TRUNCATE api_keys, replication_peers, local_administrator, users, installations, storage_targets, credentials, repositories, runs, attempts, log_chunks, run_events, browser_sessions, audit_events, controller_state, storage_samples CASCADE"
             )
         )
 

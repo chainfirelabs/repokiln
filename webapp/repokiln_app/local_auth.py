@@ -9,7 +9,7 @@ from datetime import timedelta
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, SecretStr
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .db import Audit, BrowserSession, LocalAdministrator, now
@@ -238,6 +238,14 @@ def reset_password(sessions, password):
         account.failed_attempts, account.locked_until = 0, None
         account.updated_at = now()
         db.execute(delete(BrowserSession).where(BrowserSession.subject == SUBJECT))
+        # Recovery assumes the account may be compromised: its API keys go too.
+        from .db import ApiKey
+
+        db.execute(
+            update(ApiKey)
+            .where(ApiKey.owner == SUBJECT, ApiKey.revoked_at.is_(None))
+            .values(revoked_at=now())
+        )
         db.add(
             Audit(
                 actor="system:local-recovery",
@@ -264,5 +272,6 @@ def recovery():
     finally:
         engine.dispose()
     print(
-        "Local password reset; all local sessions revoked. Change this password after signing in."
+        "Local password reset; all local sessions and API keys revoked."
+        " Change this password after signing in."
     )

@@ -198,6 +198,27 @@ class CredentialPage(BaseModel):
     items: list[CredentialView]
 
 
+class ApiKeyView(BaseModel):
+    id: str
+    name: str
+    owner: str
+    owner_name: str
+    role: str
+    repositories: list[str]
+    created_at: datetime
+    expires_at: datetime | None
+    revoked_at: datetime | None
+    last_used_at: datetime | None
+
+
+class ApiKeyCreated(ApiKeyView):
+    token: str
+
+
+class ApiKeyPage(BaseModel):
+    items: list[ApiKeyView]
+
+
 class ArtifactView(BaseModel):
     id: str
     repository_id: str

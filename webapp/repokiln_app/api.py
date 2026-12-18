@@ -121,7 +121,7 @@ def create_app(settings=None):
         yield
         engine.dispose()
 
-    app = FastAPI(title="repokiln management API", version="0.20.2", lifespan=lifespan)
+    app = FastAPI(title="repokiln management API", version="0.21.0", lifespan=lifespan)
     app.state.sessions = sessions
     app.state.settings = settings
     app.state.authenticate = authentication.current
@@ -259,7 +259,7 @@ def create_app(settings=None):
     @app.get("/readyz", include_in_schema=False)
     def ready():
         with sessions() as db:
-            if db.scalar(text("SELECT version_num FROM alembic_version")) != "0007":
+            if db.scalar(text("SELECT version_num FROM alembic_version")) != "0008":
                 raise HTTPException(503, "Database migration required")
         return {"status": "ok"}
 
@@ -1010,6 +1010,9 @@ def create_app(settings=None):
     from .credentials import register as register_credentials
 
     register_credentials(app, sessions, current, find_repo)
+    from .api_keys import register as register_api_keys
+
+    register_api_keys(app, sessions, current, find_repo)
 
     static = Path(__file__).parent / "static"
     if static.exists():

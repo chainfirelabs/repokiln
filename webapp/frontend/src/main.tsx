@@ -1,6 +1,7 @@
 import { ReplicasPanel } from "./replicas";
 import { version as appVersion } from "../package.json";
 import { SettingsPanel } from "./settings";
+import { ApiKeysPanel } from "./apikeys";
 import { LocalLogin, ChangePassword, type AuthOptions } from "./authentication";
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -99,6 +100,7 @@ function App() {
       | "incidents"
       | "settings"
       | "replicas"
+      | "apikeys"
     >("repositories"),
     [search, setSearch] = useState(""),
     [busy, setBusy] = useState(false);
@@ -418,6 +420,12 @@ function App() {
             </button>
           )}
           <button
+            className={view === "apikeys" ? "chosen" : ""}
+            onClick={() => setView("apikeys")}
+          >
+            ⚿ API keys
+          </button>
+          <button
             className={view === "settings" ? "chosen" : ""}
             onClick={() => setView("settings")}
           >
@@ -456,6 +464,7 @@ function App() {
                   incidents: "Incidents",
                   settings: "Settings",
                   replicas: "Replicas",
+                  apikeys: "API keys",
                 }[view]
               }
             </h1>
@@ -470,6 +479,7 @@ function App() {
                   replicas: "Connected sites and repository distribution.",
                   settings:
                     "Deployment configuration managed by Helm and GitOps.",
+                  apikeys: "Personal keys for scripts and CI.",
                 }[view]
               }
             </p>
@@ -716,6 +726,17 @@ function App() {
           <ReplicasPanel csrf={user?.csrf || ""} />
         ) : view === "settings" ? (
           <SettingsPanel refreshSequence={settingsRefresh} />
+        ) : view === "apikeys" ? (
+          <ApiKeysPanel
+            csrf={user?.csrf || ""}
+            repos={repos.map((repo) => ({ id: repo.id, name: repo.name }))}
+            canOperate={
+              !!user?.roles.some((role) =>
+                ["operator", "administrator"].includes(role),
+              )
+            }
+            showOwners={!!user?.roles.includes("administrator")}
+          />
         ) : view === "incidents" ? (
           <IncidentPanel />
         ) : (

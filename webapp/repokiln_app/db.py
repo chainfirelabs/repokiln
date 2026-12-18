@@ -231,6 +231,24 @@ class Credential(Base):
     bootstrap_owner: Mapped[str | None] = mapped_column(String(36))
 
 
+class ApiKey(Base):
+    """A personal API key: a bearer token acting for its owner with a capped role."""
+
+    __tablename__ = "api_keys"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    name: Mapped[str] = mapped_column(String(100))
+    verifier: Mapped[str] = mapped_column(String(64))
+    owner: Mapped[str] = mapped_column(String(500), index=True)
+    owner_name: Mapped[str] = mapped_column(String(200))
+    role: Mapped[str] = mapped_column(String(20))
+    # Repository IDs, or ["*"] for every repository, present and future.
+    repositories: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Artifact(Base):
     __tablename__ = "artifacts"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

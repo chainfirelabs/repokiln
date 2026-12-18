@@ -48,8 +48,8 @@ configuration revisions and application state. NGINX serves packages independent
 Build and publish images through your usual release workflow before installation:
 
 ```sh
-docker build -t ghcr.io/chainfirelabs/repokiln:0.20.2 ./worker
-docker build -t ghcr.io/chainfirelabs/repokiln/webapp:0.20.2 ./webapp
+docker build -t ghcr.io/chainfirelabs/repokiln:0.21.0 ./worker
+docker build -t ghcr.io/chainfirelabs/repokiln/webapp:0.21.0 ./webapp
 ```
 
 Use [examples/values.yaml](examples/values.yaml) alongside repository values.
@@ -85,6 +85,43 @@ When `webapp.oidc.enabled: true`, configure authentik as a confidential OIDC app
 from discovery. Map groups to roles and stable repository IDs (`'*'` means all).
 OIDC users without role mappings have no access. Machine IdP access tokens require the configured
 separate API audience; browser ID tokens are not API tokens.
+
+### API keys
+
+Scripts and CI can call the API with a personal API key instead of a browser
+session. Sign in, open **API keys**, and create a key with a name, an access level,
+the repositories it covers and an expiry. The key is shown once; only a SHA-256
+verifier of its 256-bit secret is stored.
+
+- **Access** is `viewer` (read repositories, runs and logs) or `operator` (also start
+  and cancel syncs). A key never gets more than its creator has on the chosen
+  repositories; administrator and publisher keys cannot be created.
+- **Repositories** are a list, or all repositories including ones added later
+  (which needs the role on every repository).
+- **Expiry** is 30, 90 (the default), 180 or 365 days, or never. A key that never
+  expires works until it is revoked.
+- Keys are created, listed and revoked only from a signed-in browser session: a
+  key, publisher credential or IdP machine token cannot manage keys. Users see their
+  own keys; administrators of all repositories see and can revoke everyone's.
+- A key stops working when its owner's login method is turned off (local keys need
+  the local administrator, OIDC keys need OIDC). An OIDC owner's later group
+  changes do not reach keys already issued: revoke them, or rely on expiry.
+- A local administrator password recovery (`python -m repokiln_app reset-local-admin`) revokes
+  the local administrator's keys; an ordinary password change keeps them.
+- Runs and audit events record the key as `apikey:<key id>`; the keys page shows
+  each key's last use (updated at most once a minute).
+
+```sh
+curl -X POST \
+  -H "Authorization: Bearer rpka_<id>.<secret>" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  https://YOUR-MANAGEMENT-HOST/api/v1/repositories/REPOSITORY-ID/sync
+```
+
+Bearer requests need no cookie, `Origin` or CSRF header. The same endpoints work
+with `curl -H "Authorization: Bearer …"` for `GET /api/v1/repositories` (to find
+repository IDs), `GET /api/v1/runs/RUN-ID` and `POST /api/v1/runs/RUN-ID/cancel`.
+Keys use the database schema revision `0008`, applied by the chart's migration Job.
 
 Sessions expire after one hour. Group changes take effect on login/session expiry;
 local logout revokes the local session, not all IdP sessions. Restart API Pods
@@ -181,7 +218,7 @@ existing local sessions then stop working, while the database account remains.
 
 If the password is lost, a trusted Kubernetes operator can reset it explicitly
 using an interactive prompt inside the API container (replace the deployment name
-for your release). It revokes local sessions and requires another first-login
+for your release). It revokes local sessions and API keys and requires another first-login
 password change; it never prints the entered password:
 
 ```sh
